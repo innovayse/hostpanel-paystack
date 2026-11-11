@@ -1,0 +1,97 @@
+{
+  "manifestVersion": 2,
+  "id": "paystack",
+  "name": "Paystack",
+  "version": "1.0.0",
+  "author": "Innovayse",
+  "description": "Payments through Paystack's hosted checkout, with refunds.",
+  "type": "Payment",
+  "category": "Payment Gateways",
+  "color": "#011B33",
+  "tags": ["payments", "checkout", "refunds", "paystack"],
+  "icon": "assets/icon.png",
+  "entryPoint": "Innovayse.Hostpanel.Plugins.Paystack.Application.PaystackPaymentGateway",
+  "sdkVersion": "1.0",
+  "license": "Proprietary",
+  "minHostVersion": "0.4.0",
+  "permissions": [],
+  "documentationUrl": "https://github.com/innovayse/hostpanel-paystack#readme",
+  "supportUrl": "https://github.com/innovayse/hostpanel-paystack/issues",
+  "showInIntegrations": true,
+  "integrationsCategory": "Payment Gateways",
+  "settings": [
+    {
+      "key": "api_key",
+      "label": "setting.apiKey",
+      "type": "secret",
+      "required": true,
+      "description": "setting.apiKey.help"
+    },
+    {
+      "key": "mode",
+      "label": "setting.mode",
+      "type": "select",
+      "required": true,
+      "default": "test",
+      "description": "setting.mode.help",
+      "options": [
+        { "value": "test", "label": "Test (no real money)" },
+        { "value": "live", "label": "Live (real money)" }
+      ]
+    },
+    {
+      "key": "currency",
+      "label": "setting.currency",
+      "type": "select",
+      "required": true,
+      "default": "NGN",
+      "description": "setting.currency.help",
+      "options": [
+        { "value": "GHS", "label": "GHS" },
+        { "value": "KES", "label": "KES" },
+        { "value": "NGN", "label": "NGN" },
+        { "value": "USD", "label": "USD" },
+        { "value": "ZAR", "label": "ZAR" }
+      ]
+    },
+    {
+      "key": "payer_email",
+      "label": "setting.payerEmail",
+      "type": "text",
+      "required": true,
+      "description": "setting.payerEmail.help"
+    }
+  ],
+  "locales": {
+    "en": {
+      "setting.apiKey": "Secret key",
+      "setting.apiKey.help": "The secret key from Paystack under Settings, API Keys and Webhooks. It starts with sk_test_ for the test mode and sk_live_ for the live mode; the public key is not used.",
+      "setting.mode": "Mode",
+      "setting.mode.help": "Test uses a test secret key and moves no money. Switch to Live only with a live secret key.",
+      "setting.currency": "Currency",
+      "setting.currency.help": "The one currency this plugin charges in. It must be enabled on your Paystack account. Invoices in any other currency are not offered Paystack.",
+      "setting.payerEmail": "Customer email",
+      "setting.payerEmail.help": "Paystack requires an email address for every payment and the panel does not hand the payer's address to a plugin, so this one address is recorded as the customer of every payment, and Paystack sends its receipts there."
+    },
+    "ru": {
+      "setting.apiKey": "Секретный ключ",
+      "setting.apiKey.help": "Секретный ключ из Paystack, раздел Settings, API Keys and Webhooks. Он начинается с sk_test_ для тестового режима и sk_live_ для боевого; публичный ключ не используется.",
+      "setting.mode": "Режим",
+      "setting.mode.help": "Test использует тестовый секретный ключ и не двигает деньги. Переключайтесь на Live только с боевым секретным ключом.",
+      "setting.currency": "Валюта",
+      "setting.currency.help": "Единственная валюта, в которой плагин принимает платежи. Она должна быть включена в вашем аккаунте Paystack. Счета в другой валюте не получают Paystack.",
+      "setting.payerEmail": "Email клиента",
+      "setting.payerEmail.help": "Paystack требует email для каждого платежа, а панель не передаёт плагину адрес плательщика, поэтому этот единственный адрес записывается как клиент каждого платежа, и Paystack отправляет на него свои квитанции."
+    },
+    "hy": {
+      "setting.apiKey": "Գաղտնի բանալի",
+      "setting.apiKey.help": "Paystack-ի Settings, API Keys and Webhooks բաժնի գաղտնի բանալին։ Այն սկսվում է sk_test_-ով փորձնական ռեժիմի և sk_live_-ով իրական ռեժիմի համար. հանրային բանալին չի օգտագործվում։",
+      "setting.mode": "Ռեժիմ",
+      "setting.mode.help": "Test ռեժիմը օգտագործում է փորձնական գաղտնի բանալի և գումար չի տեղափոխում։ Live անցեք միայն իրական գաղտնի բանալիով։",
+      "setting.currency": "Արժույթ",
+      "setting.currency.help": "Միակ արժույթը, որով plugin-ը վճարում է ընդունում։ Այն պետք է միացված լինի ձեր Paystack հաշվում։ Այլ արժույթով հաշիվներին Paystack չի առաջարկվում։",
+      "setting.payerEmail": "Հաճախորդի email",
+      "setting.payerEmail.help": "Paystack-ը ամեն վճարման համար պահանջում է email, իսկ վահանակը վճարողի հասցեն plugin-ին չի փոխանցում, ուստի այս մեկ հասցեն գրանցվում է որպես յուրաքանչյուր վճարման հաճախորդ, և Paystack-ը իր անդորրագրերը ուղարկում է դրան։"
+    }
+  }
+}

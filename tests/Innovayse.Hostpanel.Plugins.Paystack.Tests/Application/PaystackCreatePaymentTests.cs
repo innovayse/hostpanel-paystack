@@ -1,0 +1,166 @@
+using System.Net;
+using System.Text.Json;
+using Hostpanel.Sdk.Plugins.Payment;
+using Innovayse.Hostpanel.Plugins.Paystack.Domain.Enums;
+using Innovayse.Hostpanel.Plugins.Paystack.Infrastructure.Configuration;
+using Innovayse.Hostpanel.Plugins.Paystack.Infrastructure.Exceptions;
+using Innovayse.Hostpanel.Plugins.Paystack.Tests.Support;
+
+namespace Innovayse.Hostpanel.Plugins.Paystack.Tests.Application;
+
+/// <summary>
+/// Starting a payment: the request sent to Paystack and the session handed back to the host.
+/// </summary>
+public sealed class PaystackCreatePaymentTests
+{
+    /// <summary>
+    /// The payment of 10,500.00 the tests start, with the amount in kobo.
+    /// </summary>
+    private static readonly PaymentInstruction Instruction = new(
+        "INV-1001", 1050000, "https://panel.example/invoices/1001", "Hosting plan, one month", "en");
+
+    /// <summary>
+    /// A payment is started with the amount in minor units unchanged, the configured currency and customer email, the
+    /// return address and the order number, and the host gets the reference and the checkout address Paystack named.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_ValidInstruction_SendsTheAmountUnchangedAndReturnsTheSession()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(
+            HttpMethod.Post, PaystackSamples.InitializePath, HttpStatusCode.OK, PaystackSamples.Created());
+
+        var session = await harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None);
+
+        Assert.Equal(PaystackSamples.Reference, session.GatewayOrderId);
+        Assert.Equal(PaystackSamples.CheckoutUrl, session.RedirectUrl);
+        var sent = Assert.Single(harness.Handler.Requests);
+        Assert.Equal("api.paystack.co", sent.Host);
+        Assert.Equal("Bearer " + GatewayHarness.ApiKey, sent.Headers["Authorization"]);
+        using var body = JsonDocument.Parse(sent.Body);
+        var root = body.RootElement;
+        Assert.Equal(JsonValueKind.Number, root.GetProperty("amount").ValueKind);
+        Assert.Equal(1050000L, root.GetProperty("amount").GetInt64());
+        Assert.Equal("NGN", root.GetProperty("currency").GetString());
+        Assert.Equal(GatewayHarness.PayerEmail, root.GetProperty("email").GetString());
+        Assert.Equal("https://panel.example/invoices/1001", root.GetProperty("callback_url").GetString());
+        Assert.False(root.TryGetProperty("reference", out _), "Paystack makes the reference; the plugin sends none.");
+        var field = Assert.Single(root.GetProperty("metadata").GetProperty("custom_fields").EnumerateArray());
+        Assert.Equal("order_number", field.GetProperty("variable_name").GetString());
+        Assert.Equal("INV-1001", field.GetProperty("value").GetString());
+        Assert.Empty(harness.Logger.Entries);
+    }
+
+    /// <summary>
+    /// An amount that is not above zero is refused before Paystack is called.
+    /// </summary>
+    /// <param name="amountMinor">The amount in minor units.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(-1L)]
+    public async Task CreatePaymentAsync_AmountNotPositive_ThrowsBeforeAnyCall(long amountMinor)
+    {
+        var harness = new GatewayHarness();
+
+        var instruction = Instruction with { AmountMinor = amountMinor };
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            () => harness.Gateway.CreatePaymentAsync(instruction, CancellationToken.None));
+
+        Assert.Empty(harness.Handler.Requests);
+    }
+
+    /// <summary>
+    /// A customer email that is missing or is not a plain address is refused before Paystack is called.
+    /// </summary>
+    /// <param name="email">The setting value, or <see langword="null"/> for none.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("billing")]
+    [InlineData("Billing <billing@example.com>")]
+    public async Task CreatePaymentAsync_PayerEmailMissingOrInvalid_ThrowsBeforeAnyCall(string? email)
+    {
+        var harness = new GatewayHarness(new Dictionary<string, string?> { [PaystackConfigKeys.PayerEmail] = email });
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
+
+        Assert.Contains(PaystackConfigKeys.PayerEmail, ex.Message, StringComparison.Ordinal);
+        Assert.Empty(harness.Handler.Requests);
+    }
+
+    /// <summary>
+    /// A checkout address that is missing, is plain http, or is not on a Paystack host is never handed to the payer.
+    /// </summary>
+    /// <param name="checkoutUrl">The address in the answer, or <see langword="null"/> for none.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("http://checkout.paystack.com/0peioxfhpn")]
+    [InlineData("https://checkout.paystack.com.evil.example/0peioxfhpn")]
+    [InlineData("https://evil.example/pay")]
+    public async Task CreatePaymentAsync_CheckoutAddressNotPaystack_Throws(string? checkoutUrl)
+    {
+        var harness = new GatewayHarness();
+        var answer = PaystackSamples.Created(checkoutUrl: checkoutUrl);
+        harness.Handler.Reply(HttpMethod.Post, PaystackSamples.InitializePath, HttpStatusCode.OK, answer);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
+    }
+
+    /// <summary>
+    /// An answer that names no transaction is refused, because the payment could never be read back.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_AnswerWithoutReference_Throws()
+    {
+        var harness = new GatewayHarness();
+        var answer = PaystackSamples.Created(reference: null);
+        harness.Handler.Reply(HttpMethod.Post, PaystackSamples.InitializePath, HttpStatusCode.OK, answer);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
+    }
+
+    /// <summary>
+    /// A refusal by Paystack is raised with its status and code, and without the key or Paystack's message.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_PaystackRefuses_ThrowsWithoutSecrets()
+    {
+        var harness = new GatewayHarness();
+        var answer = PaystackSamples.Error("invalid_params");
+        harness.Handler.Reply(HttpMethod.Post, PaystackSamples.InitializePath, HttpStatusCode.BadRequest, answer);
+
+        var ex = await Assert.ThrowsAsync<PaystackApiException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
+
+        Assert.Equal(PaystackFailureKind.Refused, ex.Kind);
+        Assert.Equal(400, ex.HttpStatus);
+        Assert.Equal("invalid_params", ex.ErrorCode);
+        Assert.DoesNotContain(GatewayHarness.ApiKey, ex.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("SECRET-MESSAGE", ex.ToString(), StringComparison.Ordinal);
+        Assert.All(
+            harness.Logger.Entries, e => Assert.DoesNotContain("SECRET-MESSAGE", e.Message, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A null instruction is refused.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_NullInstruction_Throws()
+    {
+        var harness = new GatewayHarness();
+
+        await Assert.ThrowsAsync<ArgumentNullException>(
+            () => harness.Gateway.CreatePaymentAsync(null!, CancellationToken.None));
+    }
+}
