@@ -1,0 +1,72 @@
+using Innovayse.Hostpanel.Plugins.Paystack.Application;
+using Innovayse.Hostpanel.Plugins.Paystack.Infrastructure.Configuration;
+using Microsoft.Extensions.Configuration;
+
+namespace Innovayse.Hostpanel.Plugins.Paystack.Tests.Support;
+
+/// <summary>
+/// A gateway wired to the fake Paystack with test settings, ready for one test.
+/// </summary>
+internal sealed class GatewayHarness
+{
+    /// <summary>
+    /// The secret key every harness is configured with; tests assert it never leaks.
+    /// </summary>
+    public const string ApiKey = "sk_test_secret-KEY-VALUE";
+
+    /// <summary>
+    /// The customer email every harness is configured with.
+    /// </summary>
+    public const string PayerEmail = "billing@example.com";
+
+    /// <summary>
+    /// Initializes the harness.
+    /// </summary>
+    /// <param name="overrides">Settings to replace; a <see langword="null"/> value removes the setting.</param>
+    /// <param name="time">
+    /// The clock the gateway times its calls on; the system clock when <see langword="null"/>.
+    /// </param>
+    public GatewayHarness(IReadOnlyDictionary<string, string?>? overrides = null, TimeProvider? time = null)
+    {
+        var settings = new Dictionary<string, string?>
+        {
+            [Key(PaystackConfigKeys.ApiKey)] = ApiKey,
+            [Key(PaystackConfigKeys.Mode)] = "test",
+            [Key(PaystackConfigKeys.Currency)] = "NGN",
+            [Key(PaystackConfigKeys.PayerEmail)] = PayerEmail,
+        };
+        foreach (var (name, value) in overrides ?? new Dictionary<string, string?>())
+        {
+            settings[Key(name)] = value;
+        }
+
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        Gateway = new PaystackPaymentGateway(
+            configuration, Logger, new HttpClient(Handler), time ?? TimeProvider.System);
+    }
+
+    /// <summary>
+    /// Gets the fake Paystack the gateway talks to.
+    /// </summary>
+    public FakeHttpMessageHandler Handler { get; } = new();
+
+    /// <summary>
+    /// Gets the logger the gateway writes to, which keeps every entry for assertions.
+    /// </summary>
+    public CapturingLogger<PaystackPaymentGateway> Logger { get; } = new();
+
+    /// <summary>
+    /// Gets the gateway under test.
+    /// </summary>
+    public PaystackPaymentGateway Gateway { get; }
+
+    /// <summary>
+    /// Builds the full configuration key of a setting, the way the SDK base class reads it.
+    /// </summary>
+    /// <param name="name">The setting key.</param>
+    /// <returns>The key.</returns>
+    private static string Key(string name)
+    {
+        return $"integration:{PaystackPaymentGateway.PluginId}:{name}";
+    }
+}
