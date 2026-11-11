@@ -185,7 +185,7 @@ public sealed class PaystackApiClientTests
 
         Assert.Equal("Paystack verify transaction failed: HTTP 400.", ex.Message);
         var warning = Assert.Single(logger.Entries);
-        Assert.Equal("Paystack verify transaction answered HTTP 400 ", warning.Message);
+        Assert.Equal("Paystack verify transaction answered HTTP 400", warning.Message);
     }
 
     /// <summary>

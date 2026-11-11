@@ -52,9 +52,14 @@ internal sealed class PaystackApiClient : IPaystackApi
     private const string UnreachableTemplate = "Paystack {Operation} could not reach Paystack: {Reason}";
 
     /// <summary>
-    /// The warning for a failure answer.
+    /// The warning for a failure answer that names no usable error code.
     /// </summary>
-    private const string RefusalTemplate = "Paystack {Operation} answered HTTP {Status} {ErrorCode}";
+    private const string RefusalTemplate = "Paystack {Operation} answered HTTP {Status}";
+
+    /// <summary>
+    /// The warning for a failure answer that names a usable error code.
+    /// </summary>
+    private const string RefusalWithCodeTemplate = RefusalTemplate + " {ErrorCode}";
 
     /// <summary>
     /// The warning for a redirect or an answer from another address.
@@ -305,7 +310,15 @@ internal sealed class PaystackApiClient : IPaystackApi
             }
         }
 
-        _logger.LogWarning(RefusalTemplate, operation, (int)status, code);
+        if (code is null)
+        {
+            _logger.LogWarning(RefusalTemplate, operation, (int)status);
+        }
+        else
+        {
+            _logger.LogWarning(RefusalWithCodeTemplate, operation, (int)status, code);
+        }
+
         return new PaystackApiException(operation, KindOf(status), status, code);
     }
 
