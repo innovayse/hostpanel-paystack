@@ -7,7 +7,8 @@
 
 A payment gateway plugin for [Hostpanel](https://github.com/innovayse/hostpanel), owned and published by Innovayse. Clients pay an
 invoice on Paystack's hosted checkout; the plugin reports the payment to the host and refunds it on request. It is an external
-plugin: a separate .NET class library that references only the published `Hostpanel.Sdk` package.
+plugin: a separate .NET class library that references only the published `Hostpanel.Sdk` package and `Microsoft.Extensions.Http`
+(the HTTP client factory). Both are excluded from the package output, because the host already loads them.
 
 - Plugin id: `paystack`, type `Payment`, manifest version 2.
 - SDK: `Hostpanel.Sdk` **3.5.0** from nuget.org, pinned in `Directory.Packages.props`.
@@ -18,7 +19,7 @@ plugin: a separate .NET class library that references only the published `Hostpa
 
 | Host operation | Paystack API | Notes |
 |---|---|---|
-| Start a payment | `POST /transaction/initialize` | The amount is the invoice amount in minor units, sent as a JSON number unchanged, with the configured currency, the configured customer email, the host return address as `callback_url` and the order number as a custom field. No reference is sent: Paystack makes one, and the plugin hands it to the host as the gateway order id. The payer is sent to `authorization_url`, which must be `https`, on the default port, carry no credentials and name `paystack.com` or a subdomain of it, or the payment is refused with an error. |
+| Start a payment | `POST /transaction/initialize` | The amount is the invoice amount in minor units, sent as a JSON number unchanged, with the configured currency, the configured customer email, the host return address as `callback_url` and the host order number as the `reference`. The host guarantees an order number is unique per attempt, so the reference is the gateway order id and a repeated call for the same order meets Paystack's refusal of a reference it already holds instead of opening a second transaction. An order number with a character other than letters, digits, `-`, `.` and `=`, or longer than 64 characters, is refused before any call. The payer is sent to `authorization_url`, which must be `https`, on the default port, carry no credentials and name `paystack.com` or a subdomain of it, or the payment is refused with an error. |
 | Read the status | `GET /transaction/verify/{reference}` | A `success` transaction that passes the checks in "Settlement" is `Paid`, with the reference, the amount and the currency for the host to compare with the invoice. Every other status, known or not, is pending. A reference Paystack does not know (HTTP 404) is declined; any other refusal and every outage is raised, so the host asks again. |
 | Refund | `GET /refund`, `GET /transaction/verify/{reference}`, then `POST /refund` | A refund of the exact amount, with the host refund id written into the merchant note. `pending`, `processing` and `processed` are accepted; `failed`, `needs-attention` and unknown statuses are raised, never reported as done. |
 
@@ -33,9 +34,9 @@ Configured on the Integrations page after installing the plugin.
 | Key | Type | Required | Meaning |
 |---|---|---|---|
 | `api_key` | secret | yes | The Paystack secret key. Stored encrypted by the host and never logged. A test key starts with `sk_test_` and is the only key accepted while the mode is `test`; a live key starts with `sk_live_` and is the only key accepted with `live`. Any other key, a public key included, is refused before any call, so a live key is never used in test mode, a test key never in live mode and a key of unknown kind never anywhere. |
-| `mode` | select: `test`, `live` | yes | Environment. An empty value means test; any other value is refused, so a typo cannot reach live money. The plugin calls one host in both modes and lets the key choose the environment, so the mode only decides which key prefix is accepted. |
+| `mode` | select: `test`, `live` | yes | Environment. An empty value means test; any value other than exactly `test` or `live` is refused (`TEST`, ` live` and the like included), so a typo cannot reach live money. The plugin calls one host in both modes and lets the key choose the environment, so the mode only decides which key prefix is accepted. |
 | `currency` | select: `GHS`, `KES`, `NGN`, `USD`, `ZAR` | yes | The one currency the plugin charges in, which must be enabled on your Paystack account. The host offers Paystack only for invoices in this currency. An empty value means `NGN`. |
-| `payer_email` | text | yes | The email address Paystack records as the customer of every payment. Paystack requires an email for every payment and the host does not hand the payer's address to a plugin, so every payment carries this one address and Paystack sends its receipts there. It must be one plain address. |
+| `payer_email` | text | yes | The email address Paystack records as the customer of every payment. Paystack requires an email for every payment and the host does not hand the payer's address to a plugin, so every payment carries this one address and Paystack sends its receipts there. It must be one plain address. This setting is temporary: it goes away once the SDK carries the payer's email in the payment instruction. |
 
 Other currencies Paystack may offer are not in the list because the plugin has not confirmed their lowest unit.
 
@@ -107,7 +108,7 @@ Layout:
 ```
 src/Innovayse.Hostpanel.Plugins.Paystack/
   Domain/            currencies, amounts, status words, key and address checks, refund ledger, value types, enums
-  Application/       PaystackPaymentGateway (the entry point), status mapping, Interfaces/IPaystackApi (the port)
+  Application/       PaystackPaymentGateway (the entry point), status mapping, Exceptions/ (the refund that is not confirmed), Interfaces/IPaystackApi (the port)
   Infrastructure/    PaystackApiClient, request bodies, endpoints, Dtos/ (Paystack JSON), Configuration/, Exceptions/
   plugin.json        the manifest shipped in the package
   assets/icon.png    the plugin icon named by "icon" in plugin.json
@@ -141,22 +142,27 @@ the header of `.github/workflows/release.yml`.
 The behaviour below follows Paystack's published documentation as the author knew it and has been tested only against canned
 answers. Confirm it with a test account before going live:
 
-- The initialize call accepts the body as sent (`email`, `amount` as a number, `currency`, `callback_url`, and `metadata` with
-  `custom_fields`) and answers `data.authorization_url` and `data.reference`.
+- The initialize call accepts the body as sent (`email`, `amount` as a number, `currency`, `reference`, `callback_url`) and answers
+  `data.authorization_url` and `data.reference`, the reference being the one sent.
+- A second initialize with a reference Paystack already holds is refused (HTTP 400, `duplicate_reference`) and opens no second
+  transaction, so a repeated call for the same order raises instead of creating another payment.
 - A payer who pays with the configured email is not asked for another one, and Paystack accepts one email for every payment.
 - The verify call answers `data.status`, `data.reference`, `data.amount` (a number in the lowest unit) and `data.currency`, and
   answers HTTP 404 for a reference it does not know and for nothing else.
-- The status words are the ones the plugin relies on: `success` for a payment that was taken, and no other status is a payment.
+- The status words are the ones the plugin relies on, written exactly in lower case: `success` for a payment that was taken, and
+  no other status is a payment. A transaction can also read `failed`, `abandoned`, `ongoing`, `pending`, `processing`, `queued`
+  or `reversed`; the plugin reads each as pending, never as paid or declined. A word written any other way is read as unknown.
 - A payer whose attempt `failed` or was `abandoned` can still pay on the same checkout, under the same reference, which is why
   those statuses are not read as a decline.
 - Test and live share one host, `api.paystack.co`, and the key alone decides which environment answers.
 - The list of refunds accepts the `reference` of the transaction and `perPage` as query keys, narrows the list to that transaction,
-  and answers each refund with `id`, `status` and `merchant_note`, with `meta.pageCount` for the number of pages.
+  and answers each refund with `id`, `status` and `merchant_note`, with `meta.pageCount` for the number of pages. The plugin does
+  not rely on the order of the list.
 - The create refund call accepts `transaction`, `amount` and `merchant_note`, answers the new refund with `data.id` and
   `data.status`, keeps the merchant note on the merchant side (it is not shown to the payer), and accepts a note of the length
   the host refund id gives.
 - A refund created a moment ago is already in the refund list, so a retry right after a timeout finds it.
-- The refund status words are `pending`, `processing`, `processed`, `failed` and `needs-attention`.
+- The refund status words are `pending`, `processing`, `processed`, `failed` and `needs-attention`, written exactly so.
 - A refund of a transaction that is not yet settled may be refused by Paystack; the plugin raises the refusal and the host retries.
 - Each currency in the `currency` setting is enabled for checkout on your account and counts its amounts in a lowest unit that is
   one hundredth of the currency.
@@ -175,6 +181,14 @@ that download. This plugin is made and published by Innovayse.
 - Responses from Paystack are never copied into errors: a failure carries the operation, the HTTP status and Paystack's short error
   code only.
 - Paystack references are escaped before they are put in a path or a query.
+- An answer is read up to 1 MiB: a larger declared length is refused before reading, and an answer without a declared length is
+  cut off at the limit and raised as unreadable.
+- A redirect, or an answer that came from another address than the one called, is refused and raised.
+- Every call has a 30 second limit on an injected clock, the body read included.
+- Nothing Paystack writes reaches a log, an exception or the host unchecked: a status word is read once, exactly, into one of the
+  plugin's own statuses and only that status's name is shown, and an error code is reported only when it is a short word of
+  ASCII letters, digits, `_`, `-` and `.`.
+- A failure exception carries no inner exception, so a transport or parser message cannot leak through `ToString`.
 - The secret key must positively match the mode before any call is made.
 - The address the payer is sent to is checked against Paystack's own domain.
 - Report vulnerabilities privately to Innovayse; do not open a public issue with credentials in it.

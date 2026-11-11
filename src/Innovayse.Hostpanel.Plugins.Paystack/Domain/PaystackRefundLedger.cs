@@ -48,24 +48,28 @@ internal static class PaystackRefundLedger
     /// <returns><see langword="true"/> when its money goes or went back to the payer.</returns>
     public static bool Counts(PaystackRefund refund)
     {
-        return PaystackWire.Parse(refund.Status, PaystackRefundStatus.Unknown)
+        return refund.Status
             is PaystackRefundStatus.Pending or PaystackRefundStatus.Processing or PaystackRefundStatus.Processed;
     }
 
     /// <summary>
     /// Finds the earlier refund a repeated request stands for. A refund that failed moved no money and is skipped; one
-    /// whose outcome is not certain is returned, so the caller can refuse instead of refunding twice.
+    /// whose outcome is not certain is returned, so the caller can refuse instead of refunding twice. The answer does
+    /// not depend on the order of the list: a refund that stands is preferred to one whose outcome is not certain.
     /// </summary>
-    /// <param name="refunds">Every refund of the transaction, oldest first.</param>
+    /// <param name="refunds">Every refund of the transaction, in any order.</param>
     /// <param name="refundId">The host stable refund id of this refund.</param>
     /// <returns>
-    /// The newest refund whose note names <paramref name="refundId"/> and that did not fail, or <see langword="null"/>
-    /// when there is none.
+    /// A refund whose note names <paramref name="refundId"/> and that did not fail, or <see langword="null"/> when
+    /// there is none.
     /// </returns>
     public static PaystackRefund? FindEarlier(IReadOnlyList<PaystackRefund> refunds, string refundId)
     {
         var note = NoteFor(refundId);
-        return refunds.LastOrDefault(r => string.Equals(r.MerchantNote, note, StringComparison.Ordinal)
-            && PaystackWire.Parse(r.Status, PaystackRefundStatus.Unknown) != PaystackRefundStatus.Failed);
+        var matches = refunds
+            .Where(r => string.Equals(r.MerchantNote, note, StringComparison.Ordinal))
+            .Where(r => r.Status != PaystackRefundStatus.Failed)
+            .ToList();
+        return matches.FirstOrDefault(Counts) ?? matches.FirstOrDefault();
     }
 }

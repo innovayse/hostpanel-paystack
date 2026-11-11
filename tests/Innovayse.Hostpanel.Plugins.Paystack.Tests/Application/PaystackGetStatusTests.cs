@@ -44,7 +44,7 @@ public sealed class PaystackGetStatusTests
         Assert.Equal(PaystackSamples.Reference, result.TransactionId);
         Assert.Equal(1050000L, result.AmountMinor);
         Assert.Equal("566", result.Currency);
-        Assert.Equal("success", result.RawStatus);
+        Assert.Equal("Success", result.RawStatus);
         Assert.Empty(harness.Logger.Entries);
     }
 
@@ -68,21 +68,29 @@ public sealed class PaystackGetStatusTests
     }
 
     /// <summary>
-    /// Every status that is not <c>success</c>, a failed or abandoned attempt included, is pending and never carries a
-    /// reference or an amount, and an unknown word is never paid.
+    /// Every status that is not exactly <c>success</c>, a failed or abandoned attempt included, is pending and never
+    /// carries a reference or an amount. A word that only looks like <c>success</c>, or that Paystack adds later, is
+    /// never paid. The raw status the host gets is the name of the status the plugin read, never Paystack's text.
     /// </summary>
     /// <param name="status">The Paystack status word.</param>
+    /// <param name="raw">The raw status the host is given.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Theory]
-    [InlineData("failed")]
-    [InlineData("abandoned")]
-    [InlineData("ongoing")]
-    [InlineData("pending")]
-    [InlineData("processing")]
-    [InlineData("queued")]
-    [InlineData("reversed")]
-    [InlineData("something_new")]
-    public async Task GetStatusAsync_StatusOtherThanSuccess_ReportsPending(string status)
+    [InlineData("failed", nameof(PaystackTransactionStatus.Failed))]
+    [InlineData("abandoned", nameof(PaystackTransactionStatus.Abandoned))]
+    [InlineData("ongoing", nameof(PaystackTransactionStatus.Ongoing))]
+    [InlineData("pending", nameof(PaystackTransactionStatus.Pending))]
+    [InlineData("processing", nameof(PaystackTransactionStatus.Processing))]
+    [InlineData("queued", nameof(PaystackTransactionStatus.Queued))]
+    [InlineData("reversed", nameof(PaystackTransactionStatus.Reversed))]
+    [InlineData("something_new", nameof(PaystackTransactionStatus.Unknown))]
+    [InlineData("SUCCESS", nameof(PaystackTransactionStatus.Unknown))]
+    [InlineData("Success", nameof(PaystackTransactionStatus.Unknown))]
+    [InlineData(" success", nameof(PaystackTransactionStatus.Unknown))]
+    [InlineData("s_u_c_c_e_s_s", nameof(PaystackTransactionStatus.Unknown))]
+    [InlineData("suc-cess", nameof(PaystackTransactionStatus.Unknown))]
+    [InlineData("<script>alert(1)</script>", nameof(PaystackTransactionStatus.Unknown))]
+    public async Task GetStatusAsync_StatusOtherThanSuccess_ReportsPending(string status, string raw)
     {
         var harness = HarnessAnswering(HttpStatusCode.OK, PaystackSamples.Transaction(status));
 
@@ -91,7 +99,7 @@ public sealed class PaystackGetStatusTests
         Assert.Equal(GatewayPaymentState.Pending, result.State);
         Assert.Null(result.TransactionId);
         Assert.Null(result.AmountMinor);
-        Assert.Equal(status, result.RawStatus);
+        Assert.Equal(raw, result.RawStatus);
         Assert.Empty(harness.Logger.Entries);
     }
 
@@ -108,6 +116,9 @@ public sealed class PaystackGetStatusTests
     [InlineData("1050000", null, PaystackSamples.Reference)]
     [InlineData("1050000", "XYZ", PaystackSamples.Reference)]
     [InlineData("1050000", "USD", PaystackSamples.Reference)]
+    [InlineData("1050000", "ngn", PaystackSamples.Reference)]
+    [InlineData("1050000", "Ngn", PaystackSamples.Reference)]
+    [InlineData("1050000", " NGN", PaystackSamples.Reference)]
     [InlineData(null, "NGN", PaystackSamples.Reference)]
     [InlineData("0", "NGN", PaystackSamples.Reference)]
     [InlineData("-5", "NGN", PaystackSamples.Reference)]
@@ -129,8 +140,10 @@ public sealed class PaystackGetStatusTests
         Assert.Null(result.Currency);
         var warning = Assert.Single(harness.Logger.Entries);
         Assert.Equal(LogLevel.Warning, warning.Level);
-        Assert.Contains(PaystackSamples.Reference, warning.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain(GatewayHarness.ApiKey, warning.Message, StringComparison.Ordinal);
+        Assert.Equal(
+            "Paystack reports transaction INV-1001 as successful, but the answer does not match the request "
+            + "or carries no usable amount or currency, so it is kept pending",
+            warning.Message);
     }
 
     /// <summary>
@@ -151,26 +164,27 @@ public sealed class PaystackGetStatusTests
 
     /// <summary>
     /// Only an unknown transaction is declined: any other refusal or outage is raised, so the host asks again instead
-    /// of reading it as a decline.
+    /// of reading it as a decline, and the kind tells it whether asking again can help.
     /// </summary>
     /// <param name="status">The HTTP status Paystack answers.</param>
+    /// <param name="kind">The name of the kind of failure raised.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Theory]
-    [InlineData(HttpStatusCode.BadRequest)]
-    [InlineData(HttpStatusCode.Unauthorized)]
-    [InlineData(HttpStatusCode.Forbidden)]
-    [InlineData(HttpStatusCode.TooManyRequests)]
-    [InlineData(HttpStatusCode.InternalServerError)]
-    [InlineData(HttpStatusCode.BadGateway)]
-    public async Task GetStatusAsync_RefusalOrOutage_Throws(HttpStatusCode status)
+    [InlineData(HttpStatusCode.BadRequest, nameof(PaystackFailureKind.Refused))]
+    [InlineData(HttpStatusCode.Unauthorized, nameof(PaystackFailureKind.Refused))]
+    [InlineData(HttpStatusCode.Forbidden, nameof(PaystackFailureKind.Refused))]
+    [InlineData(HttpStatusCode.TooManyRequests, nameof(PaystackFailureKind.RateLimited))]
+    [InlineData(HttpStatusCode.InternalServerError, nameof(PaystackFailureKind.ServerError))]
+    [InlineData(HttpStatusCode.BadGateway, nameof(PaystackFailureKind.ServerError))]
+    public async Task GetStatusAsync_RefusalOrOutage_Throws(HttpStatusCode status, string kind)
     {
         var harness = HarnessAnswering(status, PaystackSamples.Error("invalid_Key"));
 
         var ex = await Assert.ThrowsAsync<PaystackApiException>(
             () => harness.Gateway.GetStatusAsync(PaystackSamples.Reference, CancellationToken.None));
 
-        Assert.Equal(PaystackFailureKind.Refused, ex.Kind);
-        Assert.Equal((int)status, ex.HttpStatus);
+        Assert.Equal(kind, ex.Kind.ToString());
+        Assert.Contains($"HTTP {(int)status}", ex.Message, StringComparison.Ordinal);
     }
 
     /// <summary>

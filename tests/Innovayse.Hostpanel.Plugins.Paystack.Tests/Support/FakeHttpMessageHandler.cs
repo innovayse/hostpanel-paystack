@@ -32,6 +32,17 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
     }
 
     /// <summary>
+    /// Sets up a fully described reply for a route, for an answer that is more than a status and a body.
+    /// </summary>
+    /// <param name="method">The HTTP method of the route.</param>
+    /// <param name="path">The absolute path of the route, without the query.</param>
+    /// <param name="reply">The reply to give.</param>
+    public void Reply(HttpMethod method, string path, FakeReply reply)
+    {
+        Enqueue(method, path, reply);
+    }
+
+    /// <summary>
     /// Sets up a route that fails the way a broken connection or a timeout does, by throwing instead of answering.
     /// </summary>
     /// <param name="method">The HTTP method of the route.</param>
@@ -84,10 +95,15 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
             throw reply.Throws;
         }
 
-        return new HttpResponseMessage(reply.Status)
-        {
-            Content = new StringContent(reply.Body, Encoding.UTF8, "application/json"),
-        };
+        // A real handler names the request that finally produced the answer, which differs from the one sent after a
+        // redirect; the client checks it.
+        HttpContent content = reply.WithoutLength
+            ? new UnsizedContent(reply.Body)
+            : new StringContent(reply.Body, Encoding.UTF8, "application/json");
+        var answeredBy = reply.AnsweredFrom is null
+            ? request
+            : new HttpRequestMessage(request.Method, reply.AnsweredFrom);
+        return new HttpResponseMessage(reply.Status) { Content = content, RequestMessage = answeredBy };
     }
 
     /// <summary>

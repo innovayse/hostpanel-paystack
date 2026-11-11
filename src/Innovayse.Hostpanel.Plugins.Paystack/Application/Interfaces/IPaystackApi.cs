@@ -10,15 +10,21 @@ namespace Innovayse.Hostpanel.Plugins.Paystack.Application.Interfaces;
 internal interface IPaystackApi
 {
     /// <summary>
-    /// Creates a transaction for one amount. Paystack answers with the transaction reference and the checkout address.
+    /// Creates a transaction for one amount under a reference. Paystack answers with the transaction reference and the
+    /// checkout address, and refuses a reference it already holds instead of opening a second transaction.
     /// </summary>
     /// <param name="instruction">The payment to start.</param>
+    /// <param name="reference">The transaction reference, which is the host order number.</param>
     /// <param name="currency">The currency to charge in.</param>
     /// <param name="payerEmail">The email address Paystack records as the customer.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The created transaction and its checkout address.</returns>
     Task<PaystackCheckout> InitializeAsync(
-        PaymentInstruction instruction, PaystackCurrency currency, string payerEmail, CancellationToken ct);
+        PaymentInstruction instruction,
+        string reference,
+        PaystackCurrency currency,
+        string payerEmail,
+        CancellationToken ct);
 
     /// <summary>
     /// Reads a transaction by its reference.
@@ -29,7 +35,7 @@ internal interface IPaystackApi
     Task<PaystackTransaction> VerifyAsync(string reference, CancellationToken ct);
 
     /// <summary>
-    /// Lists the refunds of a transaction, oldest first.
+    /// Lists the refunds of a transaction, in the order Paystack gives them.
     /// </summary>
     /// <param name="reference">The Paystack transaction reference.</param>
     /// <param name="ct">Cancellation token.</param>

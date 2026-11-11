@@ -24,16 +24,20 @@ internal static class PaystackTransactionStatusMapper
     public static PaystackStatusReading Map(
         PaystackTransaction transaction, string requestedReference, PaystackCurrency currency)
     {
+        var raw = transaction.Status.ToString();
         if (!IsSuccessful(transaction))
         {
-            return new PaystackStatusReading(Status(GatewayPaymentState.Pending, transaction.Status));
+            return new PaystackStatusReading(Status(GatewayPaymentState.Pending, raw));
         }
 
-        return TrustedAmount(transaction, requestedReference, currency) is { } amount
-            ? new PaystackStatusReading(new GatewayPaymentStatus(
-                GatewayPaymentState.Paid, transaction.Reference, transaction.Status, amount, currency.Numeric))
-            : new PaystackStatusReading(
-                Status(GatewayPaymentState.Pending, transaction.Status), PaidAnswerUnusable: true);
+        if (TrustedAmount(transaction, requestedReference, currency) is not { } amount)
+        {
+            return new PaystackStatusReading(Status(GatewayPaymentState.Pending, raw), PaidAnswerUnusable: true);
+        }
+
+        var paid = new GatewayPaymentStatus(
+            GatewayPaymentState.Paid, transaction.Reference, raw, amount, currency.Numeric);
+        return new PaystackStatusReading(paid);
     }
 
     /// <summary>
@@ -52,14 +56,13 @@ internal static class PaystackTransactionStatusMapper
     /// <returns><see langword="true"/> for the <c>success</c> status.</returns>
     public static bool IsSuccessful(PaystackTransaction transaction)
     {
-        return PaystackWire.Parse(transaction.Status, PaystackTransactionStatus.Unknown)
-            == PaystackTransactionStatus.Success;
+        return transaction.Status == PaystackTransactionStatus.Success;
     }
 
     /// <summary>
     /// Decides whether a successful answer can be trusted as a payment: the reference equals the requested one, the
-    /// currency is the configured one and the amount is a positive whole number of minor units. This is the one place
-    /// that decides it.
+    /// currency is exactly the configured one (letter case included) and the amount is a positive whole number of
+    /// minor units. This is the one place that decides it.
     /// </summary>
     /// <param name="transaction">The transaction Paystack calls successful.</param>
     /// <param name="requestedReference">The transaction reference the host asked about.</param>
@@ -70,7 +73,7 @@ internal static class PaystackTransactionStatusMapper
     {
         var amount = PaystackAmounts.ToMinor(transaction.Amount);
         var trusted = transaction.IsFor(requestedReference)
-            && string.Equals(transaction.Currency, currency.Alpha, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(transaction.Currency, currency.Alpha, StringComparison.Ordinal)
             && amount is > 0;
         return trusted ? amount : null;
     }
@@ -79,7 +82,9 @@ internal static class PaystackTransactionStatusMapper
     /// Builds a status that hands the host no transaction reference and no amount.
     /// </summary>
     /// <param name="state">The state for the host.</param>
-    /// <param name="rawStatus">The raw status for diagnostics.</param>
+    /// <param name="rawStatus">
+    /// The name of the status as the plugin reads it, for diagnostics; never Paystack's own text.
+    /// </param>
     /// <returns>The status.</returns>
     private static GatewayPaymentStatus Status(GatewayPaymentState state, string? rawStatus)
     {

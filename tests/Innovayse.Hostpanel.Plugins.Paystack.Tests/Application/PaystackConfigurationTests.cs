@@ -23,19 +23,17 @@ public sealed class PaystackConfigurationTests
         "INV-1001", 1050000, "https://panel.example/invoices/1001", null, null);
 
     /// <summary>
-    /// The test mode, spelled in any case or left empty, accepts a test key, and the live mode accepts a live key; the
-    /// call goes out carrying exactly that key.
+    /// The test mode, written exactly or left empty, accepts a test key, and the live mode accepts a live key; the call
+    /// goes out carrying exactly that key.
     /// </summary>
     /// <param name="mode">The mode setting, or <see langword="null"/> for none.</param>
     /// <param name="apiKey">The secret key.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Theory]
     [InlineData("test", "sk_test_abc")]
-    [InlineData("TEST", "sk_test_abc")]
     [InlineData(null, "sk_test_abc")]
     [InlineData("", "sk_test_abc")]
     [InlineData("live", "sk_live_abc")]
-    [InlineData("LIVE", "sk_live_abc")]
     public async Task Mode_KeyOfTheSameEnvironment_IsAcceptedAndSent(string? mode, string apiKey)
     {
         var harness = new GatewayHarness(
@@ -50,13 +48,22 @@ public sealed class PaystackConfigurationTests
     }
 
     /// <summary>
-    /// A mode that is neither test nor live is refused instead of guessed, so live money is never reached by a typo.
+    /// A mode that is not exactly the word test or the word live is refused instead of guessed, so live money is never
+    /// reached by a typo, a different letter case or a stray space.
     /// </summary>
+    /// <param name="mode">The mode setting.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
-    [Fact]
-    public async Task Mode_UnknownValue_ThrowsBeforeAnyCall()
+    [Theory]
+    [InlineData("production")]
+    [InlineData("TEST")]
+    [InlineData("Test")]
+    [InlineData("LIVE")]
+    [InlineData("Live")]
+    [InlineData(" test")]
+    [InlineData("live ")]
+    public async Task Mode_NotExactlyTestOrLive_ThrowsBeforeAnyCall(string mode)
     {
-        var harness = new GatewayHarness(new Dictionary<string, string?> { [PaystackConfigKeys.Mode] = "production" });
+        var harness = new GatewayHarness(new Dictionary<string, string?> { [PaystackConfigKeys.Mode] = mode });
 
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => harness.Gateway.GetStatusAsync(PaystackSamples.Reference, CancellationToken.None));

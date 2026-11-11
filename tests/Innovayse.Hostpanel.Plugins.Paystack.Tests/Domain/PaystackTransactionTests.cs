@@ -1,4 +1,5 @@
 using Innovayse.Hostpanel.Plugins.Paystack.Domain;
+using Innovayse.Hostpanel.Plugins.Paystack.Domain.Enums;
 
 namespace Innovayse.Hostpanel.Plugins.Paystack.Tests.Domain;
 
@@ -13,7 +14,7 @@ public sealed class PaystackTransactionTests
     [Fact]
     public void IsFor_SameReference_IsTrue()
     {
-        var transaction = new PaystackTransaction("ref_abc", "success", "NGN", 1050000m);
+        var transaction = new PaystackTransaction("ref_abc", PaystackTransactionStatus.Success, "NGN", 1050000m);
 
         Assert.True(transaction.IsFor("ref_abc"));
     }
@@ -30,7 +31,7 @@ public sealed class PaystackTransactionTests
     [InlineData(null)]
     public void IsFor_OtherReference_IsFalse(string? reference)
     {
-        var transaction = new PaystackTransaction(reference, "success", "NGN", 1050000m);
+        var transaction = new PaystackTransaction(reference, PaystackTransactionStatus.Success, "NGN", 1050000m);
 
         Assert.False(transaction.IsFor("ref_abc"));
     }

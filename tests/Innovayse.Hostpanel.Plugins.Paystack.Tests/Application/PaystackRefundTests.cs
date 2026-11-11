@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Hostpanel.Sdk.Plugins.Payment;
+using Innovayse.Hostpanel.Plugins.Paystack.Application.Exceptions;
 using Innovayse.Hostpanel.Plugins.Paystack.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.Paystack.Infrastructure.Exceptions;
 using Innovayse.Hostpanel.Plugins.Paystack.Tests.Support;
@@ -24,7 +25,7 @@ public sealed class PaystackRefundTests
     /// </summary>
     /// <param name="status">The transaction status word.</param>
     /// <param name="refunds">
-    /// The refund objects the list holds, oldest first; none for a transaction never refunded.
+    /// The refund objects the list holds, in order; none for a transaction never refunded.
     /// </param>
     /// <returns>The harness.</returns>
     private static GatewayHarness HarnessWithTransaction(string status, params string[] refunds)
@@ -39,7 +40,7 @@ public sealed class PaystackRefundTests
     /// Builds a harness whose refund list holds the given refunds, with no transaction route: a call that reads the
     /// transaction fails the test.
     /// </summary>
-    /// <param name="objects">The refund objects the list holds, oldest first.</param>
+    /// <param name="objects">The refund objects the list holds, in order.</param>
     /// <returns>The harness.</returns>
     private static GatewayHarness HarnessWithRefunds(params string[] objects)
     {
@@ -100,29 +101,34 @@ public sealed class PaystackRefundTests
     }
 
     /// <summary>
-    /// A refund Paystack accepted but that failed, needs attention or is in a state nobody knows is raised and logged,
-    /// never reported as done.
+    /// A refund Paystack accepted but that failed, needs attention, is in a state nobody knows or is written in a way
+    /// that only looks like a state that stands is raised and logged, never reported as done. The log and the exception
+    /// name the status the plugin read, never Paystack's text.
     /// </summary>
     /// <param name="status">The refund status word.</param>
+    /// <param name="read">The name of the status the plugin reads from the word.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Theory]
-    [InlineData("failed")]
-    [InlineData("needs-attention")]
-    [InlineData("something_new")]
-    public async Task RefundAsync_RefundThatDidNotHappen_ThrowsAndLogsAWarning(string status)
+    [InlineData("failed", nameof(PaystackRefundStatus.Failed))]
+    [InlineData("needs-attention", nameof(PaystackRefundStatus.NeedsAttention))]
+    [InlineData("something_new", nameof(PaystackRefundStatus.Unknown))]
+    [InlineData("PROCESSED", nameof(PaystackRefundStatus.Unknown))]
+    [InlineData("p_r_o_c_e_s_s_e_d", nameof(PaystackRefundStatus.Unknown))]
+    [InlineData("<script>alert(1)</script>", nameof(PaystackRefundStatus.Unknown))]
+    public async Task RefundAsync_RefundThatDidNotHappen_ThrowsAndLogsAWarning(string status, string read)
     {
         var harness = HarnessWithTransaction("success");
         harness.Handler.Reply(
             HttpMethod.Post, PaystackSamples.RefundsPath, HttpStatusCode.OK, PaystackSamples.Refund(status));
 
-        var ex = await Assert.ThrowsAsync<PaystackApiException>(
+        var ex = await Assert.ThrowsAsync<PaystackRefundNotDoneException>(
             () => harness.Gateway.RefundAsync(First, CancellationToken.None));
 
-        Assert.Equal(PaystackFailureKind.RefundNotDone, ex.Kind);
+        Assert.Equal(read, ex.Status.ToString());
+        Assert.Equal($"Paystack refund was not confirmed: its status is {read}.", ex.Message);
         var warning = Assert.Single(harness.Logger.Entries);
         Assert.Equal(LogLevel.Warning, warning.Level);
-        Assert.Contains(status, warning.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain(GatewayHarness.ApiKey, warning.Message, StringComparison.Ordinal);
+        Assert.Equal($"Paystack refund of transaction INV-1001 ended with status {read}", warning.Message);
     }
 
     /// <summary>
@@ -163,6 +169,21 @@ public sealed class PaystackRefundTests
             () => harness.Gateway.RefundAsync(First, CancellationToken.None));
 
         Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, PaystackSamples.RefundsPath));
+    }
+
+    /// <summary>
+    /// A missing instruction is refused before Paystack is called.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_NullInstruction_Throws()
+    {
+        var harness = new GatewayHarness();
+
+        await Assert.ThrowsAsync<ArgumentNullException>(
+            () => harness.Gateway.RefundAsync((RefundInstruction)null!, CancellationToken.None));
+
+        Assert.Empty(harness.Handler.Requests);
     }
 
     /// <summary>
@@ -295,26 +316,31 @@ public sealed class PaystackRefundTests
 
     /// <summary>
     /// An earlier refund under the same id whose outcome is not certain stops the call: no second refund is made, and
-    /// the reason is logged.
+    /// the reason is logged with the status the plugin read.
     /// </summary>
     /// <param name="status">The status word of the earlier refund, or <see langword="null"/> for none.</param>
+    /// <param name="read">The name of the status the plugin reads from the word.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Theory]
-    [InlineData("needs-attention")]
-    [InlineData("something_new")]
-    [InlineData(null)]
-    public async Task RefundAsync_EarlierRefundUncertain_ThrowsAndSendsNothing(string? status)
+    [InlineData("needs-attention", nameof(PaystackRefundStatus.NeedsAttention))]
+    [InlineData("something_new", nameof(PaystackRefundStatus.Unknown))]
+    [InlineData(null, nameof(PaystackRefundStatus.Unknown))]
+    public async Task RefundAsync_EarlierRefundUncertain_ThrowsAndSendsNothing(string? status, string read)
     {
         var harness = HarnessWithRefunds(PaystackSamples.RefundObject(status: status));
 
-        var ex = await Assert.ThrowsAsync<PaystackApiException>(
+        var ex = await Assert.ThrowsAsync<PaystackRefundNotDoneException>(
             () => harness.Gateway.RefundAsync(First, CancellationToken.None));
 
-        Assert.Equal(PaystackFailureKind.RefundNotDone, ex.Kind);
+        Assert.Equal(read, ex.Status.ToString());
         Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, PaystackSamples.RefundsPath));
         Assert.Equal(0, harness.Handler.Count(HttpMethod.Get, PaystackSamples.VerifyPath));
         var warning = Assert.Single(harness.Logger.Entries);
         Assert.Equal(LogLevel.Warning, warning.Level);
+        Assert.Equal(
+            "Paystack holds a refund of transaction INV-1001 for this refund id with status "
+            + $"{read}, so no second refund is made",
+            warning.Message);
     }
 
     /// <summary>
@@ -328,10 +354,10 @@ public sealed class PaystackRefundTests
         var withoutId = "{\"merchant_note\":\"" + PaystackSamples.RefundNote + "\",\"status\":\"processed\"}";
         var harness = HarnessWithRefunds(withoutId);
 
-        var ex = await Assert.ThrowsAsync<PaystackApiException>(
+        var ex = await Assert.ThrowsAsync<PaystackRefundNotDoneException>(
             () => harness.Gateway.RefundAsync(First, CancellationToken.None));
 
-        Assert.Equal(PaystackFailureKind.RefundNotDone, ex.Kind);
+        Assert.Equal(PaystackRefundStatus.Processed, ex.Status);
         Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, PaystackSamples.RefundsPath));
     }
 
@@ -401,7 +427,7 @@ public sealed class PaystackRefundTests
             () => harness.Gateway.RefundAsync(First, CancellationToken.None));
 
         Assert.Equal(PaystackFailureKind.Refused, ex.Kind);
-        Assert.Equal("invalid_amount", ex.ErrorCode);
+        Assert.Equal("Paystack create refund failed: HTTP 400 invalid_amount.", ex.Message);
         Assert.DoesNotContain(GatewayHarness.ApiKey, ex.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("SECRET-MESSAGE", ex.ToString(), StringComparison.Ordinal);
     }

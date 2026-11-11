@@ -15,10 +15,17 @@ namespace Innovayse.Hostpanel.Plugins.Paystack.Infrastructure;
 
 /// <summary>
 /// Low-level HTTP client for the Paystack APIs this plugin uses: transactions and refunds. It turns every failure into
-/// a <see cref="PaystackApiException"/> and never logs or reports the secret key or a response body.
+/// a <see cref="PaystackApiException"/> and never logs or reports the secret key or a response body. It reads at most
+/// <see cref="MaxResponseBytes"/> of an answer, gives a call <see cref="RequestTimeout"/> on its clock, and refuses an
+/// answer that is a redirect or comes from another address than the one called.
 /// </summary>
 internal sealed class PaystackApiClient : IPaystackApi
 {
+    /// <summary>
+    /// The most bytes of one answer the client reads; a larger answer is refused instead of being buffered.
+    /// </summary>
+    public const int MaxResponseBytes = 1024 * 1024;
+
     /// <summary>
     /// The media type of every request body and of the answer this plugin asks for.
     /// </summary>
@@ -30,14 +37,40 @@ internal sealed class PaystackApiClient : IPaystackApi
     private const string BearerScheme = "Bearer";
 
     /// <summary>
-    /// The longest one call to Paystack may take before it counts as a transport failure.
+    /// How many bytes one read of the answer takes.
     /// </summary>
-    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
+    private const int ReadChunkBytes = 8192;
 
     /// <summary>
-    /// How the JSON answers of Paystack are read: property names are given on the wire records.
+    /// The warning for a call that took longer than <see cref="RequestTimeout"/>.
     /// </summary>
-    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
+    private const string TimeoutTemplate = "Paystack {Operation} timed out";
+
+    /// <summary>
+    /// The warning for a call that got no response.
+    /// </summary>
+    private const string UnreachableTemplate = "Paystack {Operation} could not reach Paystack: {Reason}";
+
+    /// <summary>
+    /// The warning for a failure answer.
+    /// </summary>
+    private const string RefusalTemplate = "Paystack {Operation} answered HTTP {Status} {ErrorCode}";
+
+    /// <summary>
+    /// The warning for a redirect or an answer from another address.
+    /// </summary>
+    private const string RedirectTemplate = "Paystack {Operation} was redirected or answered from another address "
+        + "(HTTP {Status})";
+
+    /// <summary>
+    /// The warning for a success answer larger than <see cref="MaxResponseBytes"/>.
+    /// </summary>
+    private const string OversizeTemplate = "Paystack {Operation} answered more than {Limit} bytes";
+
+    /// <summary>
+    /// The longest one call to Paystack may take before it counts as a transport failure.
+    /// </summary>
+    public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// HTTP client used for every call to Paystack.
@@ -55,24 +88,35 @@ internal sealed class PaystackApiClient : IPaystackApi
     private readonly ILogger _logger;
 
     /// <summary>
+    /// The clock the timeout of a call runs on.
+    /// </summary>
+    private readonly TimeProvider _time;
+
+    /// <summary>
     /// Initializes the client.
     /// </summary>
     /// <param name="http">HTTP client used for every call.</param>
     /// <param name="options">The secret key.</param>
     /// <param name="logger">Structured logger.</param>
-    public PaystackApiClient(HttpClient http, PaystackClientOptions options, ILogger logger)
+    /// <param name="time">The clock the timeout of a call runs on.</param>
+    public PaystackApiClient(HttpClient http, PaystackClientOptions options, ILogger logger, TimeProvider time)
     {
         _http = http;
         _options = options;
         _logger = logger;
+        _time = time;
     }
 
     /// <inheritdoc/>
     /// <exception cref="PaystackApiException">Paystack refused the call or could not be reached.</exception>
     public async Task<PaystackCheckout> InitializeAsync(
-        PaymentInstruction instruction, PaystackCurrency currency, string payerEmail, CancellationToken ct)
+        PaymentInstruction instruction,
+        string reference,
+        PaystackCurrency currency,
+        string payerEmail,
+        CancellationToken ct)
     {
-        var body = PaystackRequests.Initialize(instruction, currency, payerEmail);
+        var body = PaystackRequests.Initialize(instruction, reference, currency, payerEmail);
         var text = await SendAsync(
             HttpMethod.Post, PaystackEndpoints.Initialize, PaystackOperations.Initialize, body, ct);
         return Read<PaystackInitializeWire>(text, PaystackOperations.Initialize).ToDomain();
@@ -130,7 +174,8 @@ internal sealed class PaystackApiClient : IPaystackApi
     /// </param>
     /// <returns>The response body text.</returns>
     /// <exception cref="PaystackApiException">
-    /// Paystack answered with a failure status, or could not be reached in time.
+    /// Paystack answered with a failure status, with a redirect or from another address, or with a success answer
+    /// larger than <see cref="MaxResponseBytes"/>, or could not be reached in time.
     /// </exception>
     private async Task<string> SendAsync(
         HttpMethod method, string path, string operation, string? jsonBody, CancellationToken ct)
@@ -143,56 +188,141 @@ internal sealed class PaystackApiClient : IPaystackApi
             request.Content = new StringContent(jsonBody, Encoding.UTF8, JsonMediaType);
         }
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(RequestTimeout);
+        using var timeout = new CancellationTokenSource(RequestTimeout, _time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
         try
         {
-            using var response = await _http.SendAsync(request, timeout.Token);
-            var text = await response.Content.ReadAsStringAsync(timeout.Token);
-            if (response.IsSuccessStatusCode)
+            // Only the headers are awaited here, so an answer is checked and bounded before it is buffered.
+            using var response = await _http.SendAsync(
+                request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
+            if (IsRedirected(request, response))
             {
-                return text;
+                _logger.LogWarning(RedirectTemplate, operation, (int)response.StatusCode);
+                throw new PaystackApiException(operation, PaystackFailureKind.Redirected);
             }
 
-            throw Failure(operation, (int)response.StatusCode, text);
+            var text = await ReadBodyAsync(response.Content, linked.Token);
+            if (!response.IsSuccessStatusCode)
+            {
+                throw Failure(operation, response.StatusCode, text);
+            }
+
+            if (text is null)
+            {
+                _logger.LogWarning(OversizeTemplate, operation, MaxResponseBytes);
+                throw new PaystackApiException(operation, PaystackFailureKind.UnreadableAnswer);
+            }
+
+            return text;
         }
-        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             // Only the timeout fired: the caller did not cancel.
-            _logger.LogWarning("Paystack {Operation} timed out", operation);
-            throw new PaystackApiException(operation, PaystackFailureKind.Transport, innerException: ex);
+            _logger.LogWarning(TimeoutTemplate, operation);
+            throw new PaystackApiException(operation, PaystackFailureKind.Transport);
         }
         catch (HttpRequestException ex)
         {
-            _logger.LogWarning("Paystack {Operation} could not reach Paystack: {Reason}", operation, ex.GetType().Name);
-            throw new PaystackApiException(operation, PaystackFailureKind.Transport, innerException: ex);
+            _logger.LogWarning(UnreachableTemplate, operation, ex.GetType().Name);
+            throw new PaystackApiException(operation, PaystackFailureKind.Transport);
         }
     }
 
     /// <summary>
-    /// Builds the exception for a failure answer, taking only the error code from the body.
+    /// Tells whether an answer is a redirect or was given by another address than the one called. The handler behind
+    /// the HTTP client may follow redirects, so the address the answer finally came from is checked too.
     /// </summary>
-    /// <param name="operation">What was being done.</param>
-    /// <param name="httpStatus">The HTTP status.</param>
-    /// <param name="text">The response body text; read for the one safe field and discarded.</param>
-    /// <returns>The exception.</returns>
-    private PaystackApiException Failure(string operation, int httpStatus, string text)
+    /// <param name="request">The request that was sent.</param>
+    /// <param name="response">The answer.</param>
+    /// <returns><see langword="true"/> when the answer is not Paystack's API answering the call.</returns>
+    private static bool IsRedirected(HttpRequestMessage request, HttpResponseMessage response)
     {
-        string? code = null;
-        try
+        var called = request.RequestUri;
+        var answeredFrom = response.RequestMessage?.RequestUri;
+        var redirect = response.StatusCode is >= HttpStatusCode.MultipleChoices and < HttpStatusCode.BadRequest;
+        return redirect
+            || called is null
+            || answeredFrom is null
+            || answeredFrom.Scheme != called.Scheme
+            || answeredFrom.Authority != called.Authority;
+    }
+
+    /// <summary>
+    /// Reads the body of an answer as text, never more than <see cref="MaxResponseBytes"/>: a declared length over the
+    /// limit is refused before anything is read, and an answer without a declared length is cut off when it passes the
+    /// limit.
+    /// </summary>
+    /// <param name="content">The content of the answer.</param>
+    /// <param name="ct">Cancellation token; the timeout of the call included.</param>
+    /// <returns>The body text, or <see langword="null"/> when the body is larger than the limit.</returns>
+    private static async Task<string?> ReadBodyAsync(HttpContent content, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength is > MaxResponseBytes)
         {
-            code = JsonSerializer.Deserialize<PaystackErrorWire>(text, JsonOptions)?.Code;
-        }
-        catch (JsonException)
-        {
-            // An HTML or empty error page: the status alone is reported.
+            return null;
         }
 
-        _logger.LogWarning("Paystack {Operation} answered HTTP {Status} {ErrorCode}", operation, httpStatus, code);
-        var kind = httpStatus == (int)HttpStatusCode.NotFound
-            ? PaystackFailureKind.NotFound
-            : PaystackFailureKind.Refused;
-        return new PaystackApiException(operation, kind, httpStatus, code);
+        await using var stream = await content.ReadAsStreamAsync(ct);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[ReadChunkBytes];
+        var read = await stream.ReadAsync(chunk, ct);
+        while (read > 0)
+        {
+            if (buffer.Length + read > MaxResponseBytes)
+            {
+                return null;
+            }
+
+            buffer.Write(chunk, 0, read);
+            read = await stream.ReadAsync(chunk, ct);
+        }
+
+        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
+    }
+
+    /// <summary>
+    /// Builds the exception for a failure answer, taking only a bounded error code from the body.
+    /// </summary>
+    /// <param name="operation">What was being done.</param>
+    /// <param name="status">The HTTP status.</param>
+    /// <param name="text">
+    /// The response body text, read for the one safe field and discarded; <see langword="null"/> when the body was
+    /// larger than the limit.
+    /// </param>
+    /// <returns>The exception.</returns>
+    private PaystackApiException Failure(string operation, HttpStatusCode status, string? text)
+    {
+        string? code = null;
+        if (text is not null)
+        {
+            try
+            {
+                code = JsonSerializer.Deserialize<PaystackErrorWire>(text)?.Bounded();
+            }
+            catch (JsonException)
+            {
+                // An HTML or empty error page: the status alone is reported.
+            }
+        }
+
+        _logger.LogWarning(RefusalTemplate, operation, (int)status, code);
+        return new PaystackApiException(operation, KindOf(status), status, code);
+    }
+
+    /// <summary>
+    /// Tells why a call failed from the HTTP status of the failure answer.
+    /// </summary>
+    /// <param name="status">The HTTP status.</param>
+    /// <returns>The kind of failure.</returns>
+    private static PaystackFailureKind KindOf(HttpStatusCode status)
+    {
+        return status switch
+        {
+            HttpStatusCode.NotFound => PaystackFailureKind.NotFound,
+            HttpStatusCode.TooManyRequests => PaystackFailureKind.RateLimited,
+            >= HttpStatusCode.InternalServerError => PaystackFailureKind.ServerError,
+            _ => PaystackFailureKind.Refused,
+        };
     }
 
     /// <summary>
@@ -209,14 +339,14 @@ internal sealed class PaystackApiClient : IPaystackApi
     {
         try
         {
-            var envelope = JsonSerializer.Deserialize<PaystackEnvelopeWire<T>>(text, JsonOptions);
+            var envelope = JsonSerializer.Deserialize<PaystackEnvelopeWire<T>>(text);
             return envelope is { Status: true }
                 ? envelope
                 : throw new PaystackApiException(operation, PaystackFailureKind.UnreadableAnswer);
         }
-        catch (JsonException ex)
+        catch (JsonException)
         {
-            throw new PaystackApiException(operation, PaystackFailureKind.UnreadableAnswer, innerException: ex);
+            throw new PaystackApiException(operation, PaystackFailureKind.UnreadableAnswer);
         }
     }
 

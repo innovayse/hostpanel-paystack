@@ -17,11 +17,11 @@ internal sealed record PaystackTransactionWire(
     [property: JsonPropertyName("currency")] string? Currency)
 {
     /// <summary>
-    /// Converts the wire transaction into the plugin's own transaction.
+    /// Converts the wire transaction into the plugin's own transaction, reading the status word once and exactly.
     /// </summary>
     /// <returns>The transaction.</returns>
     public PaystackTransaction ToDomain()
     {
-        return new PaystackTransaction(Reference, Status, Currency, Amount);
+        return new PaystackTransaction(Reference, PaystackStatusWords.ToTransactionStatus(Status), Currency, Amount);
     }
 }

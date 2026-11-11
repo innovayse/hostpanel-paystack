@@ -16,11 +16,12 @@ internal sealed record PaystackRefundWire(
     [property: JsonPropertyName("merchant_note")] string? MerchantNote)
 {
     /// <summary>
-    /// Converts the wire refund into the plugin's own refund.
+    /// Converts the wire refund into the plugin's own refund, reading the status word once and exactly.
     /// </summary>
     /// <returns>The refund.</returns>
     public PaystackRefund ToDomain()
     {
-        return new PaystackRefund(Id?.ToString(CultureInfo.InvariantCulture), Status, MerchantNote);
+        return new PaystackRefund(
+            Id?.ToString(CultureInfo.InvariantCulture), PaystackStatusWords.ToRefundStatus(Status), MerchantNote);
     }
 }

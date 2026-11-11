@@ -96,13 +96,60 @@ public sealed class LayerDependencyTests
     [Fact]
     public void Plugin_Types_LiveInALayer()
     {
-        var stray = PluginAssembly.GetTypes()
+        Assert.Empty(StrayTypes(PluginAssembly.GetTypes()));
+    }
+
+    /// <summary>
+    /// The walk really finds a reference: types planted to reference a forbidden namespace in a property, a method
+    /// parameter and a return type are each reported, so the rules above cannot pass by missing something.
+    /// </summary>
+    [Fact]
+    public void Offences_PlantedReferences_AreReported()
+    {
+        var planted = new[] { typeof(PlantedByProperty), typeof(PlantedByParameter), typeof(PlantedByReturnType) };
+
+        var offences = Offences(planted, "System.Net.Http");
+
+        Assert.Equal(planted.Length, offences.Count);
+        foreach (var type in planted)
+        {
+            Assert.Contains(offences, line => line.StartsWith(type.FullName!, StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>
+    /// A type that references nothing forbidden is not reported, so the walk does not report everything.
+    /// </summary>
+    [Fact]
+    public void Offences_TypeWithoutForbiddenReferences_IsNotReported()
+    {
+        Assert.Empty(Offences([typeof(PlantedClean)], "System.Net.Http"));
+    }
+
+    /// <summary>
+    /// A type under the plugin namespace but outside the three layers is reported as stray, so the layer check is not
+    /// vacuous.
+    /// </summary>
+    [Fact]
+    public void StrayTypes_TypeOutsideEveryLayer_IsReported()
+    {
+        var stray = StrayTypes([typeof(LayerDependencyTests)]);
+
+        Assert.Equal(typeof(LayerDependencyTests).FullName, Assert.Single(stray));
+    }
+
+    /// <summary>
+    /// Lists the types under the plugin namespace that sit in none of the three layers.
+    /// </summary>
+    /// <param name="types">The types to check.</param>
+    /// <returns>The full names of the stray types.</returns>
+    private static List<string?> StrayTypes(IEnumerable<Type> types)
+    {
+        return types
             .Where(t => IsUnder(t.Namespace, Root))
             .Where(t => !IsInLayer(t, "Domain") && !IsInLayer(t, "Application") && !IsInLayer(t, "Infrastructure"))
             .Select(t => t.FullName)
             .ToList();
-
-        Assert.Empty(stray);
     }
 
     /// <summary>
@@ -242,5 +289,57 @@ public sealed class LayerDependencyTests
                 yield return argument;
             }
         }
+    }
+
+    /// <summary>
+    /// A planted type that references the HTTP namespace through a property.
+    /// </summary>
+    private sealed class PlantedByProperty
+    {
+        /// <summary>
+        /// Gets or sets a client, which is the forbidden reference.
+        /// </summary>
+        public HttpClient? Client { get; set; }
+    }
+
+    /// <summary>
+    /// A planted type that references the HTTP namespace through a method parameter.
+    /// </summary>
+    private sealed class PlantedByParameter
+    {
+        /// <summary>
+        /// Takes a client, which is the forbidden reference.
+        /// </summary>
+        /// <param name="client">The client.</param>
+        public void Use(HttpClient client)
+        {
+            ArgumentNullException.ThrowIfNull(client);
+        }
+    }
+
+    /// <summary>
+    /// A planted type that references the HTTP namespace through a return type.
+    /// </summary>
+    private sealed class PlantedByReturnType
+    {
+        /// <summary>
+        /// Answers a request message, which is the forbidden reference.
+        /// </summary>
+        /// <returns>Nothing; the method is never called.</returns>
+        public HttpRequestMessage? Make()
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// A planted type that references nothing forbidden.
+    /// </summary>
+    private sealed class PlantedClean
+    {
+        /// <summary>
+        /// Gets or sets a plain text.
+        /// </summary>
+        public string? Text { get; set; }
     }
 }

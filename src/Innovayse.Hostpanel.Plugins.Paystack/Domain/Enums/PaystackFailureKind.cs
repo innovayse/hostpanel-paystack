@@ -1,8 +1,8 @@
 namespace Innovayse.Hostpanel.Plugins.Paystack.Domain.Enums;
 
 /// <summary>
-/// Why a call to Paystack failed, so a caller can tell a refusal from an outage, an unknown resource, an unreadable
-/// answer and a refund that did not happen. Values start at 1.
+/// Why a call to Paystack failed, so a caller can tell a refusal from a rate limit, an outage, an unknown resource, a
+/// redirect and an unreadable answer, and so decide whether to ask again. Values start at 1.
 /// </summary>
 internal enum PaystackFailureKind
 {
@@ -12,7 +12,8 @@ internal enum PaystackFailureKind
     Transport = 1,
 
     /// <summary>
-    /// Paystack answered with a failure status.
+    /// Paystack refused the call with a client failure status other than the ones below; asking again unchanged will
+    /// not help.
     /// </summary>
     Refused = 2,
 
@@ -22,7 +23,8 @@ internal enum PaystackFailureKind
     NotFound = 3,
 
     /// <summary>
-    /// Paystack answered with success, but the answer is not the JSON the call promises.
+    /// Paystack answered with success, but the answer is not the JSON the call promises, or is larger than the plugin
+    /// reads.
     /// </summary>
     UnreadableAnswer = 4,
 
@@ -33,8 +35,18 @@ internal enum PaystackFailureKind
     IncompleteRefundList = 5,
 
     /// <summary>
-    /// The refund call was accepted, or an earlier refund under the same id is on record, but the refund is not in a
-    /// state that moves money back.
+    /// Paystack answered that too many calls were made; asking again later may work.
     /// </summary>
-    RefundNotDone = 6,
+    RateLimited = 6,
+
+    /// <summary>
+    /// Paystack answered with a server failure status; asking again later may work.
+    /// </summary>
+    ServerError = 7,
+
+    /// <summary>
+    /// The answer was a redirect, or came from another address than the one called, so it is not Paystack's API
+    /// answering.
+    /// </summary>
+    Redirected = 8,
 }

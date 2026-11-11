@@ -1,9 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using Hostpanel.Sdk.Plugins.Enums;
-using Hostpanel.Sdk.Plugins.Manifest;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.Paystack.Application;
 using Innovayse.Hostpanel.Plugins.Paystack.Domain;
@@ -35,30 +32,14 @@ public sealed class PluginManifestTests
     private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
     /// <summary>
-    /// Reads the manifest the way the SDK types describe it: camelCase names, enum names in any case.
-    /// </summary>
-    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
-    {
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
-    };
-
-    /// <summary>
-    /// Loads the manifest as written in the repository.
-    /// </summary>
-    /// <returns>The manifest.</returns>
-    private static PluginManifest Load()
-    {
-        return JsonSerializer.Deserialize<PluginManifest>(PluginFiles.ReadManifestText(), Options)!;
-    }
-
-    /// <summary>
     /// Reads the values of a select setting in the order the manifest lists them.
     /// </summary>
     /// <param name="key">The setting key.</param>
     /// <returns>The option values.</returns>
     private static string[] OptionValues(string key)
     {
-        return Load().GetSettings().Single(s => s.Key == key).Options.Select(o => o.Value).ToArray();
+        var setting = PluginFiles.LoadManifest().GetSettings().Single(s => s.Key == key);
+        return setting.Options.Select(o => o.Value).ToArray();
     }
 
     /// <summary>
@@ -67,7 +48,7 @@ public sealed class PluginManifestTests
     [Fact]
     public void Manifest_Loaded_DeclaresAV2PaymentPlugin()
     {
-        var manifest = Load();
+        var manifest = PluginFiles.LoadManifest();
 
         Assert.Equal(2, manifest.ManifestVersion);
         Assert.Equal(PluginType.Payment, manifest.Type);
@@ -84,7 +65,7 @@ public sealed class PluginManifestTests
     [Fact]
     public void Manifest_Loaded_DeclaresNoCapabilitiesRoutesOrOrigins()
     {
-        var manifest = Load();
+        var manifest = PluginFiles.LoadManifest();
 
         Assert.Empty(manifest.Capabilities);
         Assert.Empty(manifest.Api.Callbacks);
@@ -120,7 +101,7 @@ public sealed class PluginManifestTests
     [Fact]
     public void Manifest_EntryPoint_IsThePaymentGateway()
     {
-        var type = typeof(PaystackPaymentGateway).Assembly.GetType(Load().EntryPoint);
+        var type = typeof(PaystackPaymentGateway).Assembly.GetType(PluginFiles.LoadManifest().EntryPoint);
 
         Assert.Equal(typeof(PaystackPaymentGateway), type);
         Assert.True(typeof(IPaymentPlugin).IsAssignableFrom(type));
@@ -135,7 +116,7 @@ public sealed class PluginManifestTests
         var assemblyVersion = typeof(PaystackPaymentGateway).Assembly.GetName().Version!;
 
         Assert.Equal(
-            Version.Parse(Load().Version),
+            Version.Parse(PluginFiles.LoadManifest().Version),
             new Version(assemblyVersion.Major, assemblyVersion.Minor, assemblyVersion.Build));
     }
 
@@ -146,7 +127,7 @@ public sealed class PluginManifestTests
     [Fact]
     public void Manifest_Settings_AreTypedAndRequired()
     {
-        var settings = Load().GetSettings().ToDictionary(s => s.Key);
+        var settings = PluginFiles.LoadManifest().GetSettings().ToDictionary(s => s.Key);
 
         Assert.Equal(PluginSettingType.Secret, settings[PaystackConfigKeys.ApiKey].Type);
         Assert.Equal(PluginSettingType.Select, settings[PaystackConfigKeys.Mode].Type);
@@ -162,7 +143,10 @@ public sealed class PluginManifestTests
     [Fact]
     public void Manifest_Settings_AreExactlyTheKeysTheCodeReads()
     {
-        var declared = Load().GetSettings().Select(s => s.Key).OrderBy(k => k, StringComparer.Ordinal).ToArray();
+        var declared = PluginFiles.LoadManifest().GetSettings()
+            .Select(s => s.Key)
+            .OrderBy(k => k, StringComparer.Ordinal)
+            .ToArray();
         var read = new[]
         {
             PaystackConfigKeys.ApiKey,
@@ -221,7 +205,7 @@ public sealed class PluginManifestTests
     [Fact]
     public void Manifest_SelectDefaults_AreOptions()
     {
-        var selects = Load().GetSettings().Where(s => s.Type == PluginSettingType.Select).ToList();
+        var selects = PluginFiles.LoadManifest().GetSettings().Where(s => s.Type == PluginSettingType.Select).ToList();
 
         Assert.NotEmpty(selects);
         foreach (var setting in selects)
@@ -236,7 +220,7 @@ public sealed class PluginManifestTests
     [Fact]
     public void Manifest_Locales_DefineTheSameTextKeysInEveryLanguage()
     {
-        var locales = Load().Locales;
+        var locales = PluginFiles.LoadManifest().Locales;
 
         Assert.Equal(new[] { "en", "hy", "ru" }, locales.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray());
         foreach (var (name, texts) in locales)
@@ -256,7 +240,7 @@ public sealed class PluginManifestTests
     [Fact]
     public void Manifest_SettingTexts_AreKeysOfTheEnglishLocale()
     {
-        var manifest = Load();
+        var manifest = PluginFiles.LoadManifest();
 
         foreach (var setting in manifest.GetSettings())
         {
@@ -267,13 +251,38 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
+    /// Every option label of a select is either the value itself (a plain code such as a currency) or a text key that
+    /// exists in every language, so a select option is shown in the language of the administrator.
+    /// </summary>
+    [Fact]
+    public void Manifest_OptionLabels_AreCodesOrTextKeysInEveryLanguage()
+    {
+        var manifest = PluginFiles.LoadManifest();
+        var options = manifest.GetSettings().SelectMany(setting => setting.Options).ToList();
+
+        Assert.NotEmpty(options);
+        foreach (var option in options)
+        {
+            if (option.Label == option.Value)
+            {
+                continue;
+            }
+
+            foreach (var (name, texts) in manifest.Locales)
+            {
+                Assert.True(texts.ContainsKey(option.Label), $"Locale {name} lacks the label {option.Label}.");
+            }
+        }
+    }
+
+    /// <summary>
     /// The icon is Paystack's official logomark: the file that ships hashes to the value taken from the media kit
     /// download, so an edit or a redraw fails here.
     /// </summary>
     [Fact]
     public void Manifest_Icon_IsTheOfficialLogomarkFile()
     {
-        var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "assets", "icon.png"));
+        var bytes = PluginFiles.ReadIcon();
 
         Assert.Equal(OfficialIconSha256, Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant());
     }
@@ -291,9 +300,9 @@ public sealed class PluginManifestTests
         Assert.Equal("assets/icon.png", icon);
         Assert.Matches("^#[0-9a-fA-F]{6}$", manifest.RootElement.GetProperty("color").GetString());
 
-        var path = Path.Combine(AppContext.BaseDirectory, "assets", "icon.png");
-        Assert.True(File.Exists(path), "The icon named by plugin.json must ship beside the manifest.");
-        var bytes = File.ReadAllBytes(path);
+        Assert.True(
+            File.Exists(PluginFiles.IconPath()), "The icon named by plugin.json must ship beside the manifest.");
+        var bytes = PluginFiles.ReadIcon();
         Assert.InRange(bytes.Length, PngSignature.Length, MaxIconBytes);
         Assert.Equal(PngSignature, bytes.Take(PngSignature.Length).ToArray());
         Assert.Equal("IHDR", Encoding.ASCII.GetString(bytes, 12, 4));

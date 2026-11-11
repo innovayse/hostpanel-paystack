@@ -17,6 +17,8 @@
     <PackageReference Include="Hostpanel.Sdk" />
     <PackageReference Include="Microsoft.Extensions.Http" />
     <PackageReference Include="Microsoft.Extensions.Configuration" />
+    <!-- A fake clock for the tests only, so a timeout is driven instead of waited for. The plugin does not use it. -->
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
   </ItemGroup>
 
   <ItemGroup>

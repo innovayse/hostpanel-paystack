@@ -6,9 +6,10 @@ namespace Innovayse.Hostpanel.Plugins.Paystack.Tests.Support;
 internal static class PaystackSamples
 {
     /// <summary>
-    /// The transaction reference used by the samples.
+    /// The transaction reference used by the samples. The plugin uses the host order number as the reference, so this
+    /// is an order number.
     /// </summary>
-    public const string Reference = "ref_7pvgx8mek85tgeepvdtd";
+    public const string Reference = "INV-1001";
 
     /// <summary>
     /// The checkout address of the sample transaction, as Paystack writes it.
@@ -129,7 +130,7 @@ internal static class PaystackSamples
     /// Builds the answer to listing refunds.
     /// </summary>
     /// <param name="pageCount">How many pages Paystack says the whole list has.</param>
-    /// <param name="objects">The refund objects, oldest first.</param>
+    /// <param name="objects">The refund objects, in the order the list holds them.</param>
     /// <returns>The JSON.</returns>
     public static string RefundList(int pageCount, params string[] objects)
     {

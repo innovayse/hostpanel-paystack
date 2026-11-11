@@ -1,11 +1,14 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using Hostpanel.Sdk.Plugins.Manifest;
 
 namespace Innovayse.Hostpanel.Plugins.Paystack.Tests.Support;
 
 /// <summary>
 /// Finds and reads the files of the repository that the release and listing tests check, in one place: the repository
-/// root, the manifest and the header of a WebP image.
+/// root, the manifest (as text, as a document and as the SDK's manifest type), the icon and the header of a WebP
+/// image.
 /// </summary>
 internal static class PluginFiles
 {
@@ -56,6 +59,24 @@ internal static class PluginFiles
     private const int SizeMask = 0x3FFF;
 
     /// <summary>
+    /// The folder of the icon beside the manifest in the test output, the way the package lays it out.
+    /// </summary>
+    private const string IconFolder = "assets";
+
+    /// <summary>
+    /// The file name of the icon.
+    /// </summary>
+    private const string IconFile = "icon.png";
+
+    /// <summary>
+    /// Reads the manifest the way the SDK types describe it: camelCase names, enum names in any case.
+    /// </summary>
+    private static readonly JsonSerializerOptions ManifestOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+    };
+
+    /// <summary>
     /// Finds the repository root: the nearest folder above the test output that holds a solution file.
     /// </summary>
     /// <returns>The repository root folder.</returns>
@@ -80,6 +101,33 @@ internal static class PluginFiles
     {
         return File.ReadAllText(
             Path.Combine(RepositoryRoot(), "src", "Innovayse.Hostpanel.Plugins.Paystack", "plugin.json"));
+    }
+
+    /// <summary>
+    /// Reads the manifest as the SDK's manifest type, the way the host reads it.
+    /// </summary>
+    /// <returns>The manifest.</returns>
+    public static PluginManifest LoadManifest()
+    {
+        return JsonSerializer.Deserialize<PluginManifest>(ReadManifestText(), ManifestOptions)!;
+    }
+
+    /// <summary>
+    /// Gets the path of the icon the plugin ships, which sits beside the manifest in the test output.
+    /// </summary>
+    /// <returns>The path of the icon file; the file may not exist.</returns>
+    public static string IconPath()
+    {
+        return Path.Combine(AppContext.BaseDirectory, IconFolder, IconFile);
+    }
+
+    /// <summary>
+    /// Reads the bytes of the icon the plugin ships.
+    /// </summary>
+    /// <returns>The content of the icon file.</returns>
+    public static byte[] ReadIcon()
+    {
+        return File.ReadAllBytes(IconPath());
     }
 
     /// <summary>

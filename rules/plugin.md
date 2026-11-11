@@ -15,6 +15,7 @@ src/Innovayse.Hostpanel.Plugins.<Name>/
   Domain/                      pure rules and value types: amounts, currencies, identifiers, statuses
     Enums/                     the enums, with explicit values where they are stored or sent
   Application/                 the entry point (<Name>PaymentGateway) and the behaviour it orchestrates
+    Exceptions/                failures the gateway itself raises, which are not vendor transport faults
     Interfaces/                ports: the calls the plugin makes to the vendor, as I<Name>Api
   Infrastructure/              everything that touches the outside world
     Configuration/             setting keys and client options

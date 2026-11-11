@@ -21,7 +21,8 @@ public sealed class PaystackCreatePaymentTests
 
     /// <summary>
     /// A payment is started with the amount in minor units unchanged, the configured currency and customer email, the
-    /// return address and the order number, and the host gets the reference and the checkout address Paystack named.
+    /// return address and the order number as the reference, and the host gets that reference and the checkout address
+    /// Paystack named. The body holds exactly those members.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -33,7 +34,7 @@ public sealed class PaystackCreatePaymentTests
 
         var session = await harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None);
 
-        Assert.Equal(PaystackSamples.Reference, session.GatewayOrderId);
+        Assert.Equal("INV-1001", session.GatewayOrderId);
         Assert.Equal(PaystackSamples.CheckoutUrl, session.RedirectUrl);
         var sent = Assert.Single(harness.Handler.Requests);
         Assert.Equal("api.paystack.co", sent.Host);
@@ -45,10 +46,10 @@ public sealed class PaystackCreatePaymentTests
         Assert.Equal("NGN", root.GetProperty("currency").GetString());
         Assert.Equal(GatewayHarness.PayerEmail, root.GetProperty("email").GetString());
         Assert.Equal("https://panel.example/invoices/1001", root.GetProperty("callback_url").GetString());
-        Assert.False(root.TryGetProperty("reference", out _), "Paystack makes the reference; the plugin sends none.");
-        var field = Assert.Single(root.GetProperty("metadata").GetProperty("custom_fields").EnumerateArray());
-        Assert.Equal("order_number", field.GetProperty("variable_name").GetString());
-        Assert.Equal("INV-1001", field.GetProperty("value").GetString());
+        Assert.Equal("INV-1001", root.GetProperty("reference").GetString());
+        Assert.Equal(
+            new[] { "amount", "callback_url", "currency", "email", "reference" },
+            root.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
         Assert.Empty(harness.Logger.Entries);
     }
 
@@ -70,6 +71,55 @@ public sealed class PaystackCreatePaymentTests
             () => harness.Gateway.CreatePaymentAsync(instruction, CancellationToken.None));
 
         Assert.Empty(harness.Handler.Requests);
+    }
+
+    /// <summary>
+    /// An order number that Paystack would not accept as a reference is refused before Paystack is called.
+    /// </summary>
+    /// <param name="orderNumber">The order number.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("")]
+    [InlineData("INV 1001")]
+    [InlineData("INV/1001")]
+    [InlineData("INV_1001")]
+    public async Task CreatePaymentAsync_OrderNumberNotUsableAsAReference_ThrowsBeforeAnyCall(string orderNumber)
+    {
+        var harness = new GatewayHarness();
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction with { OrderNumber = orderNumber }, default));
+
+        Assert.Empty(harness.Handler.Requests);
+    }
+
+    /// <summary>
+    /// A second call for an order Paystack already holds is refused by Paystack as a duplicate reference, so it raises
+    /// instead of opening a second transaction, and the same reference is sent both times.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_RepeatForTheSameOrder_IsRefusedAsADuplicateReference()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(
+            HttpMethod.Post, PaystackSamples.InitializePath, HttpStatusCode.OK, PaystackSamples.Created());
+        harness.Handler.Reply(
+            HttpMethod.Post,
+            PaystackSamples.InitializePath,
+            HttpStatusCode.BadRequest,
+            PaystackSamples.Error("duplicate_reference"));
+
+        await harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None);
+        var ex = await Assert.ThrowsAsync<PaystackApiException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
+
+        Assert.Equal(PaystackFailureKind.Refused, ex.Kind);
+        Assert.Equal("Paystack initialize transaction failed: HTTP 400 duplicate_reference.", ex.Message);
+        Assert.Equal(2, harness.Handler.Requests.Count);
+        Assert.All(
+            harness.Handler.Requests,
+            r => Assert.Contains("\"reference\":\"INV-1001\"", r.Body, StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -114,14 +164,19 @@ public sealed class PaystackCreatePaymentTests
     }
 
     /// <summary>
-    /// An answer that names no transaction is refused, because the payment could never be read back.
+    /// An answer that names no transaction, or another one than the one asked for, is refused, because the payment
+    /// could never be read back.
     /// </summary>
+    /// <param name="reference">The reference in the answer, or <see langword="null"/> for none.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
-    [Fact]
-    public async Task CreatePaymentAsync_AnswerWithoutReference_Throws()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("INV-2002")]
+    [InlineData("inv-1001")]
+    public async Task CreatePaymentAsync_AnswerWithoutTheRequestedReference_Throws(string? reference)
     {
         var harness = new GatewayHarness();
-        var answer = PaystackSamples.Created(reference: null);
+        var answer = PaystackSamples.Created(reference: reference);
         harness.Handler.Reply(HttpMethod.Post, PaystackSamples.InitializePath, HttpStatusCode.OK, answer);
 
         await Assert.ThrowsAsync<InvalidOperationException>(
@@ -143,8 +198,7 @@ public sealed class PaystackCreatePaymentTests
             () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
 
         Assert.Equal(PaystackFailureKind.Refused, ex.Kind);
-        Assert.Equal(400, ex.HttpStatus);
-        Assert.Equal("invalid_params", ex.ErrorCode);
+        Assert.Equal("Paystack initialize transaction failed: HTTP 400 invalid_params.", ex.Message);
         Assert.DoesNotContain(GatewayHarness.ApiKey, ex.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("SECRET-MESSAGE", ex.ToString(), StringComparison.Ordinal);
         Assert.All(
