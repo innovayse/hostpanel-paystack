@@ -21,7 +21,7 @@ internal static class PaystackConfigKeys
     public const string Currency = "currency";
 
     /// <summary>
-    /// The email address Paystack records as the customer of every payment.
+    /// The email address Paystack records as the customer of a payment when the host passes none.
     /// </summary>
     public const string PayerEmail = "payer_email";
 }

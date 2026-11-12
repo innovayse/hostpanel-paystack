@@ -121,8 +121,8 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The settings are typed: the key is a secret, the mode and the currency are selects, and the required ones are
-    /// marked.
+    /// The settings are typed: the key is a secret, the mode and the currency are selects, and every setting is
+    /// required except the customer email, which is only the fallback for a payer the host knows no address for.
     /// </summary>
     [Fact]
     public void Manifest_Settings_AreTypedAndRequired()
@@ -134,7 +134,10 @@ public sealed class PluginManifestTests
         Assert.Equal("test", settings[PaystackConfigKeys.Mode].Default);
         Assert.Equal(PluginSettingType.Select, settings[PaystackConfigKeys.Currency].Type);
         Assert.Equal(PluginSettingType.Text, settings[PaystackConfigKeys.PayerEmail].Type);
-        Assert.All(settings.Values, s => Assert.True(s.Required, s.Key + " must be required."));
+        Assert.False(settings[PaystackConfigKeys.PayerEmail].Required);
+        Assert.All(
+            settings.Values.Where(s => s.Key != PaystackConfigKeys.PayerEmail),
+            s => Assert.True(s.Required, s.Key + " must be required."));
     }
 
     /// <summary>

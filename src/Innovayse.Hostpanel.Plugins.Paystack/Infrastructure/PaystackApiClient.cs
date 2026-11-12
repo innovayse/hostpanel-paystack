@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Http;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.Paystack.Application.Interfaces;
 using Innovayse.Hostpanel.Plugins.Paystack.Domain;
@@ -15,9 +17,10 @@ namespace Innovayse.Hostpanel.Plugins.Paystack.Infrastructure;
 
 /// <summary>
 /// Low-level HTTP client for the Paystack APIs this plugin uses: transactions and refunds. It turns every failure into
-/// a <see cref="PaystackApiException"/> and never logs or reports the secret key or a response body. It reads at most
-/// <see cref="MaxResponseBytes"/> of an answer, gives a call <see cref="RequestTimeout"/> on its clock, and refuses an
-/// answer that is a redirect or comes from another address than the one called.
+/// a <see cref="PaystackApiException"/> and never logs or reports the secret key or a response body. Through
+/// <see cref="PluginHttp"/> it reads at most <see cref="MaxResponseBytes"/> of an answer, gives a call
+/// <see cref="RequestTimeout"/> on its clock, and refuses an answer that is a redirect or comes from another address
+/// than the one called.
 /// </summary>
 internal sealed class PaystackApiClient : IPaystackApi
 {
@@ -37,17 +40,12 @@ internal sealed class PaystackApiClient : IPaystackApi
     private const string BearerScheme = "Bearer";
 
     /// <summary>
-    /// How many bytes one read of the answer takes.
-    /// </summary>
-    private const int ReadChunkBytes = 8192;
-
-    /// <summary>
     /// The warning for a call that took longer than <see cref="RequestTimeout"/>.
     /// </summary>
     private const string TimeoutTemplate = "Paystack {Operation} timed out";
 
     /// <summary>
-    /// The warning for a call that got no response.
+    /// The warning for a call that got no response, naming only the kind of fault.
     /// </summary>
     private const string UnreachableTemplate = "Paystack {Operation} could not reach Paystack: {Reason}";
 
@@ -62,10 +60,14 @@ internal sealed class PaystackApiClient : IPaystackApi
     private const string RefusalWithCodeTemplate = RefusalTemplate + " {ErrorCode}";
 
     /// <summary>
-    /// The warning for a redirect or an answer from another address.
+    /// The warning for a redirect, which the host does not follow and this plugin never trusts.
     /// </summary>
-    private const string RedirectTemplate = "Paystack {Operation} was redirected or answered from another address "
-        + "(HTTP {Status})";
+    private const string RedirectTemplate = "Paystack {Operation} was redirected (HTTP {Status})";
+
+    /// <summary>
+    /// The warning for an answer given by another address than the one called.
+    /// </summary>
+    private const string AnotherAddressTemplate = "Paystack {Operation} was answered from another address";
 
     /// <summary>
     /// The warning for a success answer larger than <see cref="MaxResponseBytes"/>.
@@ -93,9 +95,9 @@ internal sealed class PaystackApiClient : IPaystackApi
     private readonly ILogger _logger;
 
     /// <summary>
-    /// The clock the timeout of a call runs on.
+    /// The shared HTTP steps: the deadline, the bounded read and the check of where an answer came from.
     /// </summary>
-    private readonly TimeProvider _time;
+    private readonly PluginHttp _pluginHttp;
 
     /// <summary>
     /// Initializes the client.
@@ -103,13 +105,13 @@ internal sealed class PaystackApiClient : IPaystackApi
     /// <param name="http">HTTP client used for every call.</param>
     /// <param name="options">The secret key.</param>
     /// <param name="logger">Structured logger.</param>
-    /// <param name="time">The clock the timeout of a call runs on.</param>
-    public PaystackApiClient(HttpClient http, PaystackClientOptions options, ILogger logger, TimeProvider time)
+    /// <param name="pluginHttp">The shared HTTP steps, built on the clock the timeout of a call runs on.</param>
+    public PaystackApiClient(HttpClient http, PaystackClientOptions options, ILogger logger, PluginHttp pluginHttp)
     {
         _http = http;
         _options = options;
         _logger = logger;
-        _time = time;
+        _pluginHttp = pluginHttp;
     }
 
     /// <inheritdoc/>
@@ -182,6 +184,7 @@ internal sealed class PaystackApiClient : IPaystackApi
     /// Paystack answered with a failure status, with a redirect or from another address, or with a success answer
     /// larger than <see cref="MaxResponseBytes"/>, or could not be reached in time.
     /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     private async Task<string> SendAsync(
         HttpMethod method, string path, string operation, string? jsonBody, CancellationToken ct)
     {
@@ -193,20 +196,19 @@ internal sealed class PaystackApiClient : IPaystackApi
             request.Content = new StringContent(jsonBody, Encoding.UTF8, JsonMediaType);
         }
 
-        using var timeout = new CancellationTokenSource(RequestTimeout, _time);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
         try
         {
             // Only the headers are awaited here, so an answer is checked and bounded before it is buffered.
-            using var response = await _http.SendAsync(
-                request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
-            if (IsRedirected(request, response))
+            using var response = await _pluginHttp.SendAsync(_http, request, RequestTimeout, ct);
+            if (response.StatusCode is >= HttpStatusCode.MultipleChoices and < HttpStatusCode.BadRequest)
             {
                 _logger.LogWarning(RedirectTemplate, operation, (int)response.StatusCode);
                 throw new PaystackApiException(operation, PaystackFailureKind.Redirected);
             }
 
-            var text = await ReadBodyAsync(response.Content, linked.Token);
+            PluginHttp.EnsureFinalHost(response, request.RequestUri!);
+
+            var text = await ReadTextAsync(response, ct);
             if (!response.IsSuccessStatusCode)
             {
                 throw Failure(operation, response.StatusCode, text);
@@ -220,69 +222,52 @@ internal sealed class PaystackApiClient : IPaystackApi
 
             return text;
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (PluginHttpException ex)
         {
-            // Only the timeout fired: the caller did not cancel.
-            _logger.LogWarning(TimeoutTemplate, operation);
-            throw new PaystackApiException(operation, PaystackFailureKind.Transport);
-        }
-        catch (HttpRequestException ex)
-        {
-            _logger.LogWarning(UnreachableTemplate, operation, ex.GetType().Name);
-            throw new PaystackApiException(operation, PaystackFailureKind.Transport);
+            throw Translate(ex, operation);
         }
     }
 
     /// <summary>
-    /// Tells whether an answer is a redirect or was given by another address than the one called. The handler behind
-    /// the HTTP client may follow redirects, so the address the answer finally came from is checked too.
+    /// Reads the body of an answer as text, never more than <see cref="MaxResponseBytes"/>.
     /// </summary>
-    /// <param name="request">The request that was sent.</param>
     /// <param name="response">The answer.</param>
-    /// <returns><see langword="true"/> when the answer is not Paystack's API answering the call.</returns>
-    private static bool IsRedirected(HttpRequestMessage request, HttpResponseMessage response)
-    {
-        var called = request.RequestUri;
-        var answeredFrom = response.RequestMessage?.RequestUri;
-        var redirect = response.StatusCode is >= HttpStatusCode.MultipleChoices and < HttpStatusCode.BadRequest;
-        return redirect
-            || called is null
-            || answeredFrom is null
-            || answeredFrom.Scheme != called.Scheme
-            || answeredFrom.Authority != called.Authority;
-    }
-
-    /// <summary>
-    /// Reads the body of an answer as text, never more than <see cref="MaxResponseBytes"/>: a declared length over the
-    /// limit is refused before anything is read, and an answer without a declared length is cut off when it passes the
-    /// limit.
-    /// </summary>
-    /// <param name="content">The content of the answer.</param>
-    /// <param name="ct">Cancellation token; the timeout of the call included.</param>
+    /// <param name="ct">Cancellation token of the caller.</param>
     /// <returns>The body text, or <see langword="null"/> when the body is larger than the limit.</returns>
-    private static async Task<string?> ReadBodyAsync(HttpContent content, CancellationToken ct)
+    /// <exception cref="PluginHttpException">The body could not be read in time or the connection failed.</exception>
+    private async Task<string?> ReadTextAsync(HttpResponseMessage response, CancellationToken ct)
     {
-        if (content.Headers.ContentLength is > MaxResponseBytes)
+        try
+        {
+            var bytes = await _pluginHttp.ReadBoundedAsync(response, MaxResponseBytes, RequestTimeout, ct);
+            return Encoding.UTF8.GetString(bytes);
+        }
+        catch (PluginHttpException ex) when (ex.Fault == PluginHttpFault.TooLarge)
         {
             return null;
         }
+    }
 
-        await using var stream = await content.ReadAsStreamAsync(ct);
-        using var buffer = new MemoryStream();
-        var chunk = new byte[ReadChunkBytes];
-        var read = await stream.ReadAsync(chunk, ct);
-        while (read > 0)
+    /// <summary>
+    /// Turns a fault of the shared HTTP steps into this plugin's own exception and logs it without the address.
+    /// </summary>
+    /// <param name="fault">The fault; a body over the limit is handled where it is read and never arrives here.</param>
+    /// <param name="operation">What was being done.</param>
+    /// <returns>The exception to throw.</returns>
+    private PaystackApiException Translate(PluginHttpException fault, string operation)
+    {
+        switch (fault.Fault)
         {
-            if (buffer.Length + read > MaxResponseBytes)
-            {
-                return null;
-            }
-
-            buffer.Write(chunk, 0, read);
-            read = await stream.ReadAsync(chunk, ct);
+            case PluginHttpFault.UnexpectedHost:
+                _logger.LogWarning(AnotherAddressTemplate, operation);
+                return new PaystackApiException(operation, PaystackFailureKind.Redirected);
+            case PluginHttpFault.TimedOut:
+                _logger.LogWarning(TimeoutTemplate, operation);
+                return new PaystackApiException(operation, PaystackFailureKind.Transport);
+            default:
+                _logger.LogWarning(UnreachableTemplate, operation, fault.Fault);
+                return new PaystackApiException(operation, PaystackFailureKind.Transport);
         }
-
-        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
     }
 
     /// <summary>

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "paystack",
   "name": "Paystack",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Innovayse",
   "description": "Payments through Paystack's hosted checkout, with refunds.",
   "type": "Payment",
@@ -13,7 +13,7 @@
   "entryPoint": "Innovayse.Hostpanel.Plugins.Paystack.Application.PaystackPaymentGateway",
   "sdkVersion": "1.0",
   "license": "Proprietary",
-  "minHostVersion": "0.4.0",
+  "minHostVersion": "3.7.0",
   "permissions": [],
   "documentationUrl": "https://github.com/innovayse/hostpanel-paystack#readme",
   "supportUrl": "https://github.com/innovayse/hostpanel-paystack/issues",
@@ -58,7 +58,7 @@
       "key": "payer_email",
       "label": "setting.payerEmail",
       "type": "text",
-      "required": true,
+      "required": false,
       "description": "setting.payerEmail.help"
     }
   ],
@@ -73,7 +73,7 @@
       "setting.currency": "Currency",
       "setting.currency.help": "The one currency this plugin charges in. It must be enabled on your Paystack account. Invoices in any other currency are not offered Paystack.",
       "setting.payerEmail": "Customer email",
-      "setting.payerEmail.help": "Paystack requires an email address for every payment and the panel does not hand the payer's address to a plugin, so this one address is recorded as the customer of every payment, and Paystack sends its receipts there."
+      "setting.payerEmail.help": "Paystack requires an email address for every payment. The panel passes the payer's own address, so this one is used only for a payment whose payer has no address on file, and Paystack sends its receipts to the address recorded."
     },
     "ru": {
       "setting.apiKey": "Секретный ключ",
@@ -85,7 +85,7 @@
       "setting.currency": "Валюта",
       "setting.currency.help": "Единственная валюта, в которой плагин принимает платежи. Она должна быть включена в вашем аккаунте Paystack. Счета в другой валюте не получают Paystack.",
       "setting.payerEmail": "Email клиента",
-      "setting.payerEmail.help": "Paystack требует email для каждого платежа, а панель не передаёт плагину адрес плательщика, поэтому этот единственный адрес записывается как клиент каждого платежа, и Paystack отправляет на него свои квитанции."
+      "setting.payerEmail.help": "Paystack требует email для каждого платежа. Панель передаёт адрес самого плательщика, поэтому этот адрес используется только для платежа, у плательщика которого нет адреса, и Paystack отправляет квитанции на записанный адрес."
     },
     "hy": {
       "setting.apiKey": "Գաղտնի բանալի",
@@ -97,7 +97,7 @@
       "setting.currency": "Արժույթ",
       "setting.currency.help": "Միակ արժույթը, որով plugin-ը վճարում է ընդունում։ Այն պետք է միացված լինի ձեր Paystack հաշվում։ Այլ արժույթով հաշիվներին Paystack չի առաջարկվում։",
       "setting.payerEmail": "Հաճախորդի email",
-      "setting.payerEmail.help": "Paystack-ը ամեն վճարման համար պահանջում է email, իսկ վահանակը վճարողի հասցեն plugin-ին չի փոխանցում, ուստի այս մեկ հասցեն գրանցվում է որպես յուրաքանչյուր վճարման հաճախորդ, և Paystack-ը իր անդորրագրերը ուղարկում է դրան։"
+      "setting.payerEmail.help": "Paystack-ը ամեն վճարման համար պահանջում է email։ Վահանակը փոխանցում է հենց վճարողի հասցեն, ուստի այս հասցեն օգտագործվում է միայն այն վճարման համար, որի վճարողը հասցե չունի, և Paystack-ը անդորրագրերը ուղարկում է գրանցված հասցեին։"
     }
   }
 }

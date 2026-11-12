@@ -1,4 +1,5 @@
 using Hostpanel.Sdk.Base;
+using Hostpanel.Sdk.Plugins.Http;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.Paystack.Application.Exceptions;
 using Innovayse.Hostpanel.Plugins.Paystack.Application.Interfaces;
@@ -49,9 +50,9 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin
     private readonly HttpClient _http;
 
     /// <summary>
-    /// The clock the timeout of every call runs on.
+    /// The shared HTTP steps, on the clock the timeout of every call runs on.
     /// </summary>
-    private readonly TimeProvider _time;
+    private readonly PluginHttp _pluginHttp;
 
     /// <summary>
     /// Initializes the gateway; called by the plugin activator through its public constructor.
@@ -84,7 +85,7 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin
         : base(PluginId, configuration, logger)
     {
         _http = httpClient;
-        _time = time;
+        _pluginHttp = new PluginHttp(time);
     }
 
     /// <inheritdoc/>
@@ -100,9 +101,9 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin
     /// <exception cref="ArgumentOutOfRangeException">The amount is not above zero.</exception>
     /// <exception cref="ArgumentException">The order number cannot be used as a Paystack reference.</exception>
     /// <exception cref="InvalidOperationException">
-    /// A setting is missing or not usable (the key does not match the mode, the currency is not supported, the customer
-    /// email is not an address), or Paystack named another transaction than the one asked for, or a checkout address
-    /// that is not an https address on a Paystack host.
+    /// A setting is missing or not usable (the key does not match the mode, the currency is not supported), the payment
+    /// carries no payer email and the customer email setting is not an address, or Paystack named another
+    /// transaction than the one asked for, or a checkout address that is not an https address on a Paystack host.
     /// </exception>
     /// <exception cref="PaystackApiException">Paystack refused the call or could not be reached.</exception>
     public async Task<PaymentSession> CreatePaymentAsync(PaymentInstruction instruction, CancellationToken ct)
@@ -112,7 +113,7 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin
         var reference = PaystackReferences.ForPayment(instruction.OrderNumber);
 
         var checkout = await CreateClient()
-            .InitializeAsync(instruction, reference, ConfiguredCurrency(), ConfiguredPayerEmail(), ct);
+            .InitializeAsync(instruction, reference, ConfiguredCurrency(), PayerEmailOf(instruction), ct);
 
         // The payer is sent to the address Paystack names, so it must be Paystack's own and not whatever an answer
         // says; and the transaction must be the one asked for, or it could never be read back.
@@ -315,7 +316,7 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin
                 + $"{PaystackApiKeys.LivePrefix}.");
         }
 
-        return new PaystackApiClient(_http, new PaystackClientOptions(apiKey), Logger, _time);
+        return new PaystackApiClient(_http, new PaystackClientOptions(apiKey), Logger, _pluginHttp);
     }
 
     /// <summary>
@@ -359,17 +360,28 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin
     }
 
     /// <summary>
-    /// Reads the <c>payer_email</c> setting, the address Paystack records as the customer of every payment.
+    /// Picks the email address Paystack records as the customer of a payment: the address of the payer the host passes
+    /// in the instruction, and only when the host knows none, the <c>payer_email</c> setting. The address is personal
+    /// data, so it is never logged or put in a message.
     /// </summary>
+    /// <param name="instruction">The payment being started.</param>
     /// <returns>The email address.</returns>
-    /// <exception cref="InvalidOperationException">The setting is missing or is not a plain email address.</exception>
-    private string ConfiguredPayerEmail()
+    /// <exception cref="InvalidOperationException">
+    /// The instruction carries no usable address and the setting is missing or is not a plain email address.
+    /// </exception>
+    private string PayerEmailOf(PaymentInstruction instruction)
     {
+        if (PaystackPayerEmails.IsValid(instruction.PayerEmail))
+        {
+            return instruction.PayerEmail;
+        }
+
         var email = GetConfig(PaystackConfigKeys.PayerEmail)?.Trim();
         return PaystackPayerEmails.IsValid(email)
             ? email
             : throw new InvalidOperationException(
-                $"Paystack: the '{PaystackConfigKeys.PayerEmail}' setting must be an email address.");
+                $"Paystack: the payment carries no payer email and the '{PaystackConfigKeys.PayerEmail}' setting "
+                + "is not an email address.");
     }
 
     /// <summary>

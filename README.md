@@ -11,7 +11,7 @@ plugin: a separate .NET class library that references only the published `Hostpa
 (the HTTP client factory). Both are excluded from the package output, because the host already loads them.
 
 - Plugin id: `paystack`, type `Payment`, manifest version 2.
-- SDK: `Hostpanel.Sdk` **3.5.0** from nuget.org, pinned in `Directory.Packages.props`.
+- SDK: `Hostpanel.Sdk` **3.7.0** from nuget.org, pinned in `Directory.Packages.props`.
 - Target: `net8.0`.
 - License: proprietary, all rights reserved by Innovayse (see `LICENSE`).
 
@@ -19,7 +19,7 @@ plugin: a separate .NET class library that references only the published `Hostpa
 
 | Host operation | Paystack API | Notes |
 |---|---|---|
-| Start a payment | `POST /transaction/initialize` | The amount is the invoice amount in minor units, sent as a JSON number unchanged, with the configured currency, the configured customer email, the host return address as `callback_url` and the host order number as the `reference`. The host makes the order number unique per attempt, so the reference is the gateway order id and a duplicate reference can only appear for a repeat within the same second, which meets Paystack's refusal of a reference it already holds instead of opening a second transaction. An order number with a character other than letters, digits, `-`, `.` and `=`, or longer than 64 characters, is refused before any call. The payer is sent to `authorization_url`, which must be `https`, on the default port, carry no credentials and name `paystack.com` or a subdomain of it, or the payment is refused with an error. |
+| Start a payment | `POST /transaction/initialize` | The amount is the invoice amount in minor units, sent as a JSON number unchanged, with the configured currency, the payer's email from the host (the configured customer email when the host knows none), the host return address as `callback_url` and the host order number as the `reference`. The host makes the order number unique per attempt, so the reference is the gateway order id and a duplicate reference can only appear for a repeat within the same second, which meets Paystack's refusal of a reference it already holds instead of opening a second transaction. An order number with a character other than letters, digits, `-`, `.` and `=`, or longer than 64 characters, is refused before any call. The payer is sent to `authorization_url`, which must be `https`, on the default port, carry no credentials and name `paystack.com` or a subdomain of it, or the payment is refused with an error. |
 | Read the status | `GET /transaction/verify/{reference}` | A `success` transaction that passes the checks in "Settlement" is `Paid`, with the reference, the amount and the currency for the host to compare with the invoice. Every other status, known or not, is pending. A reference Paystack does not know (HTTP 404) is declined; any other refusal and every outage is raised, so the host asks again. |
 | Refund | `GET /refund`, `GET /transaction/verify/{reference}`, then `POST /refund` | A refund of the exact amount, with the host refund id written into the merchant note. `pending`, `processing` and `processed` are accepted; `failed`, `needs-attention` and unknown statuses are raised, never reported as done. |
 
@@ -36,7 +36,7 @@ Configured on the Integrations page after installing the plugin.
 | `api_key` | secret | yes | The Paystack secret key. Stored encrypted by the host and never logged. A test key starts with `sk_test_` and is the only key accepted while the mode is `test`; a live key starts with `sk_live_` and is the only key accepted with `live`. Any other key, a public key included, is refused before any call, so a live key is never used in test mode, a test key never in live mode and a key of unknown kind never anywhere. |
 | `mode` | select: `test`, `live` | yes | Environment. An empty value means test; any value other than exactly `test` or `live` is refused (`TEST`, ` live` and the like included), so a typo cannot reach live money. The plugin calls one host in both modes and lets the key choose the environment, so the mode only decides which key prefix is accepted. |
 | `currency` | select: `GHS`, `KES`, `NGN`, `USD`, `ZAR` | yes | The one currency the plugin charges in, which must be enabled on your Paystack account. The host offers Paystack only for invoices in this currency. An empty value means `NGN`. |
-| `payer_email` | text | yes | The email address Paystack records as the customer of every payment. Paystack requires an email for every payment and the host does not hand the payer's address to a plugin, so every payment carries this one address and Paystack sends its receipts there. It must be one plain address. This setting is temporary: it goes away once the SDK carries the payer's email in the payment instruction. |
+| `payer_email` | text | no | The email address Paystack records as the customer of every payment. Paystack requires an email for every payment. The host passes the payer's own address in the payment instruction and the plugin uses it; this setting is only the fallback for a payment whose payer has no address on file. It must be one plain address, and the plugin never writes an address to a log. The setting is not required, but a payment with neither address is refused before any call. |
 
 Other currencies Paystack may offer are not in the list because the plugin has not confirmed their lowest unit.
 
@@ -80,7 +80,7 @@ The plugin does not implement `IPaymentCancelPlugin`: an unpaid transaction need
    `PluginSigning__OperatorKeys__0__PublicKey` (the key id and public key are published with the download). A package
    signed with an unknown key is refused with `PLUGIN_SIGNATURE_KEY_UNKNOWN`.
 3. In Hostpanel open Settings, Plugin Manager, Install Plugin and upload the ZIP. Restart from the banner.
-4. Open Integrations, the Paystack card, enter the secret key, the customer email and the currency, choose test mode first, save
+4. Open Integrations, the Paystack card, enter the secret key, the currency and, as a fallback, the customer email, choose test mode first, save
    and enable.
 
 ## Testing against the test mode
@@ -147,7 +147,7 @@ answers. Confirm it with a test account before going live:
 - A second initialize with a reference Paystack already holds is refused (HTTP 400, `duplicate_reference`) and opens no second
   transaction. The host makes the order number unique per attempt, so a duplicate reference can only appear for a repeat
   within the same second, and that repeat raises instead of creating another payment.
-- A payer who pays with the configured email is not asked for another one, and Paystack accepts one email for every payment.
+- A payer who pays with the email the plugin records is not asked for another one, and Paystack accepts the payer's address from the host or the configured fallback.
 - The verify call answers `data.status`, `data.reference`, `data.amount` (a number in the lowest unit) and `data.currency`, and
   answers HTTP 404 for a reference it does not know and for nothing else.
 - The status words are the ones the plugin relies on, written exactly in lower case: `success` for a payment that was taken, and

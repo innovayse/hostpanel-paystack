@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>Innovayse.Hostpanel.Plugins.Paystack</AssemblyName>
     <RootNamespace>Innovayse.Hostpanel.Plugins.Paystack</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <Description>Paystack payment gateway plugin for Hostpanel: hosted checkout through Paystack and refunds.</Description>
   </PropertyGroup>
 
