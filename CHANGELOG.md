@@ -6,8 +6,14 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-11-12
+
 ### Changed
 
+- Built on `Hostpanel.Sdk` 3.7.0. `minHostVersion` is unchanged, and a host that does not fill `PaymentInstruction.PayerEmail` still gets the setting as the fallback.
+- The payer's own email address from the host is recorded as the customer of a payment. The `payer_email` setting is no longer required and is used only as the fallback for a payment whose payer has no address on file; a payment with neither is refused before any call. The key is not renamed or removed, and an address is never logged.
+- The HTTP steps go through the SDK `PluginHttp`: the bounded read of an answer, the check of where it came from, the 30 second deadline on the injected clock and the wrapping of a refused or dropped connection. The plugin's own copies of these steps are removed. A redirect answer is still refused as before, and the plugin keeps its own error type, to which every fault is mapped in one place.
+- The tests use the SDK `PluginHttpContract` to check that the client does not follow a redirect.
 - The wording about a repeated payment call now says that the host makes the order number unique per attempt, so a duplicate reference can only appear for a repeat within the same second. This is in the README, in the assumptions to verify and in the documentation of the reference builder; behaviour is unchanged.
 - A few documentation comments in the sources and the tests are wrapped to the full 120 characters.
 
@@ -28,4 +34,4 @@ All notable changes to this plugin are documented here. The format follows
 
 ### Notes
 
-- The `payer_email` setting is temporary. Paystack needs an email for every payment and the SDK payment instruction does not carry the payer's address yet, so one configured address is recorded as the customer of every payment. The setting goes away once the SDK carries the payer email.
+- The `payer_email` setting holds one address that Paystack records as the customer of every payment. Release 1.0.1 uses the payer's own address from the host instead and keeps the setting only as the fallback.

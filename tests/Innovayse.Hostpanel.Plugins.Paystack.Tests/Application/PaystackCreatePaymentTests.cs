@@ -123,7 +123,54 @@ public sealed class PaystackCreatePaymentTests
     }
 
     /// <summary>
-    /// A customer email that is missing or is not a plain address is refused before Paystack is called.
+    /// The address of the payer the host passes is the customer Paystack records, ahead of the setting, and it is
+    /// never written to the log.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_InstructionCarriesPayerEmail_UsesItInsteadOfTheSetting()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(
+            HttpMethod.Post, PaystackSamples.InitializePath, HttpStatusCode.OK, PaystackSamples.Created());
+
+        await harness.Gateway.CreatePaymentAsync(
+            Instruction with { PayerEmail = "payer@example.org" }, CancellationToken.None);
+
+        var sent = Assert.Single(harness.Handler.Requests);
+        using var body = JsonDocument.Parse(sent.Body);
+        Assert.Equal("payer@example.org", body.RootElement.GetProperty("email").GetString());
+        Assert.All(
+            harness.Logger.Entries,
+            e => Assert.DoesNotContain("payer@example.org", e.Message, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A payer the host knows no address for, or whose address is not a plain one, is recorded under the configured
+    /// customer email.
+    /// </summary>
+    /// <param name="payerEmail">The address on the instruction, or <see langword="null"/> for none.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Payer <payer@example.org>")]
+    public async Task CreatePaymentAsync_NoUsablePayerEmailOnInstruction_FallsBackToTheSetting(string? payerEmail)
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(
+            HttpMethod.Post, PaystackSamples.InitializePath, HttpStatusCode.OK, PaystackSamples.Created());
+
+        await harness.Gateway.CreatePaymentAsync(Instruction with { PayerEmail = payerEmail }, CancellationToken.None);
+
+        var sent = Assert.Single(harness.Handler.Requests);
+        using var body = JsonDocument.Parse(sent.Body);
+        Assert.Equal(GatewayHarness.PayerEmail, body.RootElement.GetProperty("email").GetString());
+    }
+
+    /// <summary>
+    /// A payment with no payer address on the instruction and a customer email setting that is missing or is not a
+    /// plain address is refused before Paystack is called.
     /// </summary>
     /// <param name="email">The setting value, or <see langword="null"/> for none.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
@@ -132,7 +179,7 @@ public sealed class PaystackCreatePaymentTests
     [InlineData("")]
     [InlineData("billing")]
     [InlineData("Billing <billing@example.com>")]
-    public async Task CreatePaymentAsync_PayerEmailMissingOrInvalid_ThrowsBeforeAnyCall(string? email)
+    public async Task CreatePaymentAsync_NoPayerEmailAnywhere_ThrowsBeforeAnyCall(string? email)
     {
         var harness = new GatewayHarness(new Dictionary<string, string?> { [PaystackConfigKeys.PayerEmail] = email });
 

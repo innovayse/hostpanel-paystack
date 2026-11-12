@@ -4,8 +4,8 @@ using System.Net.Mail;
 namespace Innovayse.Hostpanel.Plugins.Paystack.Domain;
 
 /// <summary>
-/// Checks the email address sent to Paystack as the customer of every payment. Paystack requires one and the host does
-/// not pass the payer's, so the merchant configures it.
+/// Checks the email address sent to Paystack as the customer of a payment. Paystack requires one: it is the payer's
+/// address from the host, or the one the merchant configures when the host knows none.
 /// </summary>
 internal static class PaystackPayerEmails
 {

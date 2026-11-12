@@ -1,4 +1,5 @@
 using System.Net;
+using Hostpanel.Sdk.Plugins.Http;
 using Innovayse.Hostpanel.Plugins.Paystack.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.Paystack.Infrastructure;
 using Innovayse.Hostpanel.Plugins.Paystack.Infrastructure.Configuration;
@@ -43,7 +44,7 @@ public sealed class PaystackApiClientTests
             new HttpClient(handler),
             new PaystackClientOptions(GatewayHarness.ApiKey),
             logger ?? new CapturingLogger<PaystackApiClientTests>(),
-            time ?? TimeProvider.System);
+            new PluginHttp(time ?? TimeProvider.System));
     }
 
     /// <summary>
@@ -254,7 +255,7 @@ public sealed class PaystackApiClientTests
         Assert.DoesNotContain(GatewayHarness.ApiKey, ex.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("connection reset", ex.ToString(), StringComparison.Ordinal);
         var warning = Assert.Single(logger.Entries);
-        Assert.Equal("Paystack verify transaction could not reach Paystack: HttpRequestException", warning.Message);
+        Assert.Equal("Paystack verify transaction could not reach Paystack: Transport", warning.Message);
     }
 
     /// <summary>
@@ -401,8 +402,7 @@ public sealed class PaystackApiClientTests
         Assert.Equal(PaystackFailureKind.Redirected, ex.Kind);
         var warning = Assert.Single(logger.Entries);
         Assert.Equal(
-            $"Paystack verify transaction was redirected or answered from another address (HTTP {(int)status})",
-            warning.Message);
+            $"Paystack verify transaction was redirected (HTTP {(int)status})", warning.Message);
     }
 
     /// <summary>
@@ -423,11 +423,26 @@ public sealed class PaystackApiClientTests
             HttpMethod.Get,
             PaystackSamples.VerifyPath,
             new FakeReply(HttpStatusCode.OK, PaystackSamples.Transaction("success"), AnsweredFrom: new Uri(address)));
+        var logger = new CapturingLogger<PaystackApiClientTests>();
 
         var ex = await Assert.ThrowsAsync<PaystackApiException>(
-            () => CreateClient(handler).VerifyAsync(PaystackSamples.Reference, CancellationToken.None));
+            () => CreateClient(handler, logger).VerifyAsync(PaystackSamples.Reference, CancellationToken.None));
 
         Assert.Equal(PaystackFailureKind.Redirected, ex.Kind);
+        var warning = Assert.Single(logger.Entries);
+        Assert.Equal("Paystack verify transaction was answered from another address", warning.Message);
+    }
+
+    /// <summary>
+    /// The HTTP client the plugin sends on does not follow a redirect, which is the rule a host of 3.7.0 or later keeps
+    /// for the client it gives a payment plugin; the SDK contract check proves it against a local listener.
+    /// </summary>
+    /// <returns>A task that completes when the check has run.</returns>
+    [Fact]
+    public async Task HttpClient_RedirectAnswer_IsNotFollowed()
+    {
+        await PluginHttpContract.AssertRedirectIsNotFollowedAsync(
+            () => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }));
     }
 
     /// <summary>
