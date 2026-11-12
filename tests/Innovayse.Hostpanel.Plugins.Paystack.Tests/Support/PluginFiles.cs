@@ -7,8 +7,7 @@ namespace Innovayse.Hostpanel.Plugins.Paystack.Tests.Support;
 
 /// <summary>
 /// Finds and reads the files of the repository that the release and listing tests check, in one place: the repository
-/// root, the manifest (as text, as a document and as the SDK's manifest type), the icon and the header of a WebP
-/// image.
+/// root, the manifest (as text, as a document and as the SDK's manifest type), the icon and the header of a WebP image.
 /// </summary>
 internal static class PluginFiles
 {

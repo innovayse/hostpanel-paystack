@@ -6,6 +6,11 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The wording about a repeated payment call now says that the host makes the order number unique per attempt, so a duplicate reference can only appear for a repeat within the same second. This is in the README, in the assumptions to verify and in the documentation of the reference builder; behaviour is unchanged.
+- A few documentation comments in the sources and the tests are wrapped to the full 120 characters.
+
 ## [1.0.0] - 2026-11-12
 
 ### Added

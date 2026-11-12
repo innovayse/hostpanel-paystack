@@ -32,8 +32,8 @@ public sealed class PaystackReferencesTests
     }
 
     /// <summary>
-    /// An order number that is empty, too long or holds another character is refused, because Paystack would refuse
-    /// the reference or read it differently.
+    /// An order number that is empty, too long or holds another character is refused, because Paystack would refuse the
+    /// reference or read it differently.
     /// </summary>
     /// <param name="orderNumber">The order number.</param>
     [Theory]

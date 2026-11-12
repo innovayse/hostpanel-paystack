@@ -14,8 +14,8 @@ namespace Innovayse.Hostpanel.Plugins.Paystack.Application;
 
 /// <summary>
 /// Paystack payment gateway plugin. A payment is a Paystack transaction for one invoice amount, referenced by the host
-/// order number; the payer is sent to the hosted checkout address Paystack returns and pays there. The plugin reads
-/// the transaction by its reference when the host asks for the status, and refunds through Paystack's refund API on
+/// order number; the payer is sent to the hosted checkout address Paystack returns and pays there. The plugin reads the
+/// transaction by its reference when the host asks for the status, and refunds through Paystack's refund API on
 /// request. Payments settle only through that status call, which the host polls and which always reads Paystack's own
 /// state; the plugin takes no webhook. It does not implement <see cref="IPaymentCancelPlugin"/>: an unpaid transaction
 /// needs no call and is simply never paid. Configured from the admin Integrations page through the
@@ -92,8 +92,9 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The order number is the Paystack reference, so a repeated call for the same order meets Paystack's refusal of a
-    /// reference it already holds instead of opening a second transaction.
+    /// The host makes the order number unique per attempt and it is the Paystack reference, so a duplicate reference
+    /// can only appear for a repeat within the same second, which meets Paystack's refusal of a reference it already
+    /// holds instead of opening a second transaction.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="instruction"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The amount is not above zero.</exception>

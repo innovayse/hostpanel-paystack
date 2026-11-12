@@ -1,10 +1,10 @@
 namespace Innovayse.Hostpanel.Plugins.Paystack.Domain;
 
 /// <summary>
-/// Builds the reference of a payment. The host guarantees that an order number is unique per attempt, so the order
-/// number itself is the Paystack reference: a repeated registration of the same attempt meets Paystack's refusal of a
-/// reference it already holds instead of opening a second transaction, and the reference is what the host later asks
-/// about.
+/// Builds the reference of a payment. The host makes the order number unique per attempt, so the order number itself is
+/// the Paystack reference. A duplicate reference can therefore only appear for a repeat within the same second, and it
+/// meets Paystack's refusal of a reference it already holds instead of opening a second transaction. The reference is
+/// what the host later asks about.
 /// </summary>
 internal static class PaystackReferences
 {

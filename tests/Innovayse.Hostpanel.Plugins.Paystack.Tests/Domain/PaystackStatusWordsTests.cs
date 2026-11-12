@@ -4,8 +4,8 @@ using Innovayse.Hostpanel.Plugins.Paystack.Domain.Enums;
 namespace Innovayse.Hostpanel.Plugins.Paystack.Tests.Domain;
 
 /// <summary>
-/// Reading Paystack's status words into the plugin's enums: exactly the words as written, and nothing that merely
-/// looks like one.
+/// Reading Paystack's status words into the plugin's enums: exactly the words as written, and nothing that merely looks
+/// like one.
 /// </summary>
 public sealed class PaystackStatusWordsTests
 {

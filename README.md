@@ -19,7 +19,7 @@ plugin: a separate .NET class library that references only the published `Hostpa
 
 | Host operation | Paystack API | Notes |
 |---|---|---|
-| Start a payment | `POST /transaction/initialize` | The amount is the invoice amount in minor units, sent as a JSON number unchanged, with the configured currency, the configured customer email, the host return address as `callback_url` and the host order number as the `reference`. The host guarantees an order number is unique per attempt, so the reference is the gateway order id and a repeated call for the same order meets Paystack's refusal of a reference it already holds instead of opening a second transaction. An order number with a character other than letters, digits, `-`, `.` and `=`, or longer than 64 characters, is refused before any call. The payer is sent to `authorization_url`, which must be `https`, on the default port, carry no credentials and name `paystack.com` or a subdomain of it, or the payment is refused with an error. |
+| Start a payment | `POST /transaction/initialize` | The amount is the invoice amount in minor units, sent as a JSON number unchanged, with the configured currency, the configured customer email, the host return address as `callback_url` and the host order number as the `reference`. The host makes the order number unique per attempt, so the reference is the gateway order id and a duplicate reference can only appear for a repeat within the same second, which meets Paystack's refusal of a reference it already holds instead of opening a second transaction. An order number with a character other than letters, digits, `-`, `.` and `=`, or longer than 64 characters, is refused before any call. The payer is sent to `authorization_url`, which must be `https`, on the default port, carry no credentials and name `paystack.com` or a subdomain of it, or the payment is refused with an error. |
 | Read the status | `GET /transaction/verify/{reference}` | A `success` transaction that passes the checks in "Settlement" is `Paid`, with the reference, the amount and the currency for the host to compare with the invoice. Every other status, known or not, is pending. A reference Paystack does not know (HTTP 404) is declined; any other refusal and every outage is raised, so the host asks again. |
 | Refund | `GET /refund`, `GET /transaction/verify/{reference}`, then `POST /refund` | A refund of the exact amount, with the host refund id written into the merchant note. `pending`, `processing` and `processed` are accepted; `failed`, `needs-attention` and unknown statuses are raised, never reported as done. |
 
@@ -145,7 +145,8 @@ answers. Confirm it with a test account before going live:
 - The initialize call accepts the body as sent (`email`, `amount` as a number, `currency`, `reference`, `callback_url`) and answers
   `data.authorization_url` and `data.reference`, the reference being the one sent.
 - A second initialize with a reference Paystack already holds is refused (HTTP 400, `duplicate_reference`) and opens no second
-  transaction, so a repeated call for the same order raises instead of creating another payment.
+  transaction. The host makes the order number unique per attempt, so a duplicate reference can only appear for a repeat
+  within the same second, and that repeat raises instead of creating another payment.
 - A payer who pays with the configured email is not asked for another one, and Paystack accepts one email for every payment.
 - The verify call answers `data.status`, `data.reference`, `data.amount` (a number in the lowest unit) and `data.currency`, and
   answers HTTP 404 for a reference it does not know and for nothing else.
