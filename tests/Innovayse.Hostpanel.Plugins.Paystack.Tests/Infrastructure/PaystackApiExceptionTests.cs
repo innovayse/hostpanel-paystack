@@ -10,8 +10,7 @@ namespace Innovayse.Hostpanel.Plugins.Paystack.Tests.Infrastructure;
 public sealed class PaystackApiExceptionTests
 {
     /// <summary>
-    /// The message of each kind names the operation and the reason, with the status and the code where there are
-    /// some.
+    /// The message of each kind names the operation and the reason, with the status and the code where there are some.
     /// </summary>
     /// <param name="kind">The name of the failure kind.</param>
     /// <param name="expected">The message expected.</param>

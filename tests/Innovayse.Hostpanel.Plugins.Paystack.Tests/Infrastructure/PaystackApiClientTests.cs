@@ -160,8 +160,8 @@ public sealed class PaystackApiClientTests
     }
 
     /// <summary>
-    /// An error code that is not a short word of safe characters is dropped before it reaches the exception message
-    /// or a log line, so Paystack cannot put free text, markup or a flood into either.
+    /// An error code that is not a short word of safe characters is dropped before it reaches the exception message or
+    /// a log line, so Paystack cannot put free text, markup or a flood into either.
     /// </summary>
     /// <param name="code">The error code Paystack answers, as the text inside the JSON string.</param>
     /// <returns>A task that completes when the assertions have run.</returns>

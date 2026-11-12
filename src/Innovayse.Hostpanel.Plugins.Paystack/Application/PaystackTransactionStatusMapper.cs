@@ -61,8 +61,8 @@ internal static class PaystackTransactionStatusMapper
 
     /// <summary>
     /// Decides whether a successful answer can be trusted as a payment: the reference equals the requested one, the
-    /// currency is exactly the configured one (letter case included) and the amount is a positive whole number of
-    /// minor units. This is the one place that decides it.
+    /// currency is exactly the configured one (letter case included) and the amount is a positive whole number of minor
+    /// units. This is the one place that decides it.
     /// </summary>
     /// <param name="transaction">The transaction Paystack calls successful.</param>
     /// <param name="requestedReference">The transaction reference the host asked about.</param>
