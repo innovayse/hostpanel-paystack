@@ -12,8 +12,35 @@ namespace Innovayse.Hostpanel.Plugins.Paystack.Infrastructure;
 internal static class PaystackRequests
 {
     /// <summary>
+    /// The label of the order number field in the Paystack dashboard.
+    /// </summary>
+    private const string OrderNumberLabel = "Order number";
+
+    /// <summary>
+    /// The machine name of the order number field.
+    /// </summary>
+    private const string OrderNumberVariable = "order_number";
+
+    /// <summary>
+    /// The label of the description field in the Paystack dashboard.
+    /// </summary>
+    private const string DescriptionLabel = "Description";
+
+    /// <summary>
+    /// The machine name of the description field.
+    /// </summary>
+    private const string DescriptionVariable = "description";
+
+    /// <summary>
+    /// The longest description sent, in characters. It is this plugin's own cap, not a documented Paystack limit: the
+    /// description is free text from the host and a custom field is only a label for the dashboard.
+    /// </summary>
+    private const int MaxDescriptionLength = 255;
+
+    /// <summary>
     /// Builds the initialize body: the customer email, the amount in minor units and the currency, the reference that
-    /// is the host order number, and the address the payer returns to.
+    /// is the host order number, the address the payer returns to, and the order number and description as custom
+    /// fields, so the payment can be matched with its invoice in the Paystack dashboard.
     /// </summary>
     /// <param name="instruction">The host payment instruction.</param>
     /// <param name="reference">The transaction reference, which is the host order number.</param>
@@ -23,8 +50,26 @@ internal static class PaystackRequests
     public static string Initialize(
         PaymentInstruction instruction, string reference, PaystackCurrency currency, string payerEmail)
     {
+        var fields = new List<PaystackCustomFieldWire>
+        {
+            new(OrderNumberLabel, OrderNumberVariable, instruction.OrderNumber),
+        };
+        if (!string.IsNullOrWhiteSpace(instruction.Description))
+        {
+            var description = instruction.Description.Trim();
+            fields.Add(new PaystackCustomFieldWire(
+                DescriptionLabel,
+                DescriptionVariable,
+                PaystackTexts.Truncate(description, MaxDescriptionLength)));
+        }
+
         var body = new PaystackInitializeBodyWire(
-            payerEmail, instruction.AmountMinor, currency.Alpha, reference, instruction.ReturnUrl);
+            payerEmail,
+            instruction.AmountMinor,
+            currency.Alpha,
+            reference,
+            instruction.ReturnUrl,
+            new PaystackMetadataWire(fields));
         return JsonSerializer.Serialize(body);
     }
 

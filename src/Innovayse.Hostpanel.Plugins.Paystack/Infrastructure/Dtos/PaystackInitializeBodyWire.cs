@@ -10,9 +10,11 @@ namespace Innovayse.Hostpanel.Plugins.Paystack.Infrastructure.Dtos;
 /// <param name="Currency">The alphabetic currency code.</param>
 /// <param name="Reference">The transaction reference, which is the host order number.</param>
 /// <param name="CallbackUrl">The address the payer returns to after the checkout.</param>
+/// <param name="Metadata">The order details the dashboard shows beside the payment.</param>
 internal sealed record PaystackInitializeBodyWire(
     [property: JsonPropertyName("email")] string Email,
     [property: JsonPropertyName("amount")] long Amount,
     [property: JsonPropertyName("currency")] string Currency,
     [property: JsonPropertyName("reference")] string Reference,
-    [property: JsonPropertyName("callback_url")] string CallbackUrl);
+    [property: JsonPropertyName("callback_url")] string CallbackUrl,
+    [property: JsonPropertyName("metadata")] PaystackMetadataWire Metadata);

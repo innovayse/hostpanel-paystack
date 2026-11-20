@@ -23,6 +23,16 @@ internal sealed class PaystackClientOptions
     public string ApiKey { get; }
 
     /// <summary>
+    /// Tells whether another set of options would call Paystack the same way, so a client built for it can be reused.
+    /// </summary>
+    /// <param name="other">The other options.</param>
+    /// <returns><see langword="true"/> when both hold the same secret key.</returns>
+    public bool SameAs(PaystackClientOptions other)
+    {
+        return string.Equals(ApiKey, other.ApiKey, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// Describes the options without the key, so a log line or a failed assertion cannot leak it.
     /// </summary>
     /// <returns>The description.</returns>

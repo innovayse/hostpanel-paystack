@@ -485,6 +485,19 @@ public sealed class PaystackApiClientTests
     }
 
     /// <summary>
+    /// Options with the same key are the same, and options with another key, in any letter case, are not.
+    /// </summary>
+    [Fact]
+    public void ClientOptions_SameAs_ComparesTheKeyExactly()
+    {
+        var options = new PaystackClientOptions("sk_test_one");
+
+        Assert.True(options.SameAs(new PaystackClientOptions("sk_test_one")));
+        Assert.False(options.SameAs(new PaystackClientOptions("sk_test_two")));
+        Assert.False(options.SameAs(new PaystackClientOptions("SK_TEST_ONE")));
+    }
+
+    /// <summary>
     /// The options refuse an empty key.
     /// </summary>
     [Fact]
