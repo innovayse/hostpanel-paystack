@@ -48,9 +48,82 @@ public sealed class PaystackCreatePaymentTests
         Assert.Equal("https://panel.example/invoices/1001", root.GetProperty("callback_url").GetString());
         Assert.Equal("INV-1001", root.GetProperty("reference").GetString());
         Assert.Equal(
-            new[] { "amount", "callback_url", "currency", "email", "reference" },
+            new[] { "amount", "callback_url", "currency", "email", "metadata", "reference" },
             root.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
         Assert.Empty(harness.Logger.Entries);
+    }
+
+    /// <summary>
+    /// The order number and the description go to Paystack as custom fields of the metadata, so the payment can be
+    /// matched with its invoice in the dashboard.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_ValidInstruction_SendsTheOrderNumberAndDescriptionAsCustomFields()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(
+            HttpMethod.Post, PaystackSamples.InitializePath, HttpStatusCode.OK, PaystackSamples.Created());
+
+        await harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None);
+
+        using var body = JsonDocument.Parse(harness.Handler.Requests.Single().Body);
+        var fields = body.RootElement.GetProperty("metadata").GetProperty("custom_fields").EnumerateArray().ToArray();
+        Assert.Equal(2, fields.Length);
+        Assert.Equal("Order number", fields[0].GetProperty("display_name").GetString());
+        Assert.Equal("order_number", fields[0].GetProperty("variable_name").GetString());
+        Assert.Equal("INV-1001", fields[0].GetProperty("value").GetString());
+        Assert.Equal("Description", fields[1].GetProperty("display_name").GetString());
+        Assert.Equal("description", fields[1].GetProperty("variable_name").GetString());
+        Assert.Equal("Hosting plan, one month", fields[1].GetProperty("value").GetString());
+    }
+
+    /// <summary>
+    /// A host that sends no description, or a blank one, leaves the description field out; a real one is sent.
+    /// </summary>
+    /// <param name="description">The description the host sent.</param>
+    /// <param name="expectedFields">How many custom fields the request carries.</param>
+    /// <param name="expectedLength">The length of the description value, or zero when it is left out.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(null, 1, 0)]
+    [InlineData("  ", 1, 0)]
+    [InlineData("short", 2, 5)]
+    public async Task CreatePaymentAsync_DescriptionVaries_ShapesTheCustomFields(
+        string? description, int expectedFields, int expectedLength)
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(
+            HttpMethod.Post, PaystackSamples.InitializePath, HttpStatusCode.OK, PaystackSamples.Created());
+
+        await harness.Gateway.CreatePaymentAsync(Instruction with { Description = description }, CancellationToken.None);
+
+        using var body = JsonDocument.Parse(harness.Handler.Requests.Single().Body);
+        var fields = body.RootElement.GetProperty("metadata").GetProperty("custom_fields").EnumerateArray().ToArray();
+        Assert.Equal(expectedFields, fields.Length);
+        if (expectedLength > 0)
+        {
+            Assert.Equal(expectedLength, fields[1].GetProperty("value").GetString()!.Length);
+        }
+    }
+
+    /// <summary>
+    /// A description longer than the cap is cut to it, never sent whole.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_VeryLongDescription_IsCutToTheCap()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(
+            HttpMethod.Post, PaystackSamples.InitializePath, HttpStatusCode.OK, PaystackSamples.Created());
+
+        await harness.Gateway.CreatePaymentAsync(
+            Instruction with { Description = new string('d', 1000) }, CancellationToken.None);
+
+        using var body = JsonDocument.Parse(harness.Handler.Requests.Single().Body);
+        var fields = body.RootElement.GetProperty("metadata").GetProperty("custom_fields").EnumerateArray().ToArray();
+        Assert.Equal(255, fields[1].GetProperty("value").GetString()!.Length);
     }
 
     /// <summary>

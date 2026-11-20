@@ -40,9 +40,24 @@ internal sealed class GatewayHarness
             settings[Key(name)] = value;
         }
 
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        Configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         Gateway = new PaystackPaymentGateway(
-            configuration, Logger, new HttpClient(Handler), time ?? TimeProvider.System);
+            Configuration, Logger, new HttpClient(Handler), time ?? TimeProvider.System);
+    }
+
+    /// <summary>
+    /// Gets the configuration the gateway reads its settings from, so a test can change a setting between two calls.
+    /// </summary>
+    public IConfigurationRoot Configuration { get; }
+
+    /// <summary>
+    /// Changes a setting, the way an administrator saves a new value on the Integrations page.
+    /// </summary>
+    /// <param name="name">The setting key.</param>
+    /// <param name="value">The new value.</param>
+    public void Set(string name, string value)
+    {
+        Configuration[Key(name)] = value;
     }
 
     /// <summary>

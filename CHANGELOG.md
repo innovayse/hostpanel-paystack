@@ -6,6 +6,18 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-11-20
+
+### Added
+
+- The transaction metadata carries the order number and the description (cut to 255 characters) as custom fields, so a payment can be matched with its invoice in the Paystack dashboard.
+- A description longer than 255 characters is cut on a character boundary, so an emoji or a letter with its accent is never split in half.
+
+### Changed
+
+- The API client is built once per secret key and reused, and a new one is built when the key changes, instead of a new client on every call.
+- The documentation says why the `mode` setting stays beside the key: it is the operator's stated intent and the key is checked against it, so a live key in an install meant for testing is refused. It also says that the payment language and the customer reference of the instruction are not used, because the checkout has no language parameter and the plugin saves no payment method.
+
 ## [1.0.1] - 2026-11-12
 
 ### Changed

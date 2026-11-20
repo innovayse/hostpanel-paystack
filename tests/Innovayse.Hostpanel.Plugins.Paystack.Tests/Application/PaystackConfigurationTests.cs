@@ -180,6 +180,33 @@ public sealed class PaystackConfigurationTests
     }
 
     /// <summary>
+    /// The client is kept while the key stays the same, and a key an administrator saves in between is used by the very
+    /// next call, so a cached client never keeps calling Paystack with the old key.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task Calls_KeyChangedBetweenCalls_UseTheNewKeyFromTheNextCall()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(
+            HttpMethod.Get, PaystackSamples.VerifyPath, HttpStatusCode.OK, PaystackSamples.Transaction("pending"));
+
+        await harness.Gateway.GetStatusAsync(PaystackSamples.Reference, CancellationToken.None);
+        await harness.Gateway.GetStatusAsync(PaystackSamples.Reference, CancellationToken.None);
+        harness.Set(PaystackConfigKeys.ApiKey, "sk_test_changed");
+        await harness.Gateway.GetStatusAsync(PaystackSamples.Reference, CancellationToken.None);
+
+        Assert.Equal(
+            new[]
+            {
+                "Bearer " + GatewayHarness.ApiKey,
+                "Bearer " + GatewayHarness.ApiKey,
+                "Bearer sk_test_changed",
+            },
+            harness.Handler.Requests.Select(r => r.Headers["Authorization"]).ToArray());
+    }
+
+    /// <summary>
     /// The plugin id matches the manifest id, which is also the middle segment of every setting key.
     /// </summary>
     [Fact]

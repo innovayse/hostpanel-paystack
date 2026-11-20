@@ -19,8 +19,10 @@ namespace Innovayse.Hostpanel.Plugins.Paystack.Application;
 /// transaction by its reference when the host asks for the status, and refunds through Paystack's refund API on
 /// request. Payments settle only through that status call, which the host polls and which always reads Paystack's own
 /// state; the plugin takes no webhook. It does not implement <see cref="IPaymentCancelPlugin"/>: an unpaid transaction
-/// needs no call and is simply never paid. Configured from the admin Integrations page through the
-/// <c>integration:paystack:*</c> settings.
+/// needs no call and is simply never paid. The order number and the description go to Paystack as custom fields of the
+/// transaction metadata. <see cref="PaymentInstruction.Language"/> is not used because Paystack's checkout takes no
+/// language parameter, and <see cref="PaymentInstruction.CustomerRef"/> is not used because this plugin saves no payment
+/// method. Configured from the admin Integrations page through the <c>integration:paystack:*</c> settings.
 /// </summary>
 public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin
 {
@@ -53,6 +55,21 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin
     /// The shared HTTP steps, on the clock the timeout of every call runs on.
     /// </summary>
     private readonly PluginHttp _pluginHttp;
+
+    /// <summary>
+    /// Guards <see cref="_client"/> and <see cref="_clientOptions"/>, which concurrent calls read and replace.
+    /// </summary>
+    private readonly object _clientGate = new();
+
+    /// <summary>
+    /// The settings the cached client was built for, or <see langword="null"/> before the first call.
+    /// </summary>
+    private PaystackClientOptions? _clientOptions;
+
+    /// <summary>
+    /// The cached client, kept while the secret key stays the same.
+    /// </summary>
+    private IPaystackApi? _client;
 
     /// <summary>
     /// Initializes the gateway; called by the plugin activator through its public constructor.
@@ -293,7 +310,8 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin
     }
 
     /// <summary>
-    /// Gets the low-level client for the plugin's current settings.
+    /// Gets the low-level client for the plugin's current settings. The client is kept while the secret key stays the
+    /// same; a changed key builds a new client.
     /// </summary>
     /// <returns>A configured <see cref="IPaystackApi"/>.</returns>
     /// <exception cref="InvalidOperationException">
@@ -316,12 +334,29 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin
                 + $"{PaystackApiKeys.LivePrefix}.");
         }
 
-        return new PaystackApiClient(_http, new PaystackClientOptions(apiKey), Logger, _pluginHttp);
+        var options = new PaystackClientOptions(apiKey);
+
+        // The gate covers only the swap, never a call to Paystack. The client is kept while the key stays the same, so
+        // concurrent calls share it; a changed key builds a new one.
+        lock (_clientGate)
+        {
+            if (_client is null || _clientOptions is null || !_clientOptions.SameAs(options))
+            {
+                _client = new PaystackApiClient(_http, options, Logger, _pluginHttp);
+                _clientOptions = options;
+            }
+
+            return _client;
+        }
     }
 
     /// <summary>
     /// Reads the <c>mode</c> setting; an empty one means the test environment, so a half-configured plugin moves no
-    /// real money. The word is matched exactly, so a typo can never reach live money.
+    /// real money. The word is matched exactly, so a typo can never reach live money. The setting is kept beside the
+    /// key on purpose: Paystack has one host and the key alone picks the environment, so the mode is the operator's
+    /// stated intent and the key is checked against it (see <see cref="PaystackApiKeys.Suits"/>). A live key pasted
+    /// into an install meant for testing is refused instead of moving real money, which a mode taken from the key
+    /// could not tell.
     /// </summary>
     /// <returns>The mode.</returns>
     /// <exception cref="InvalidOperationException">
