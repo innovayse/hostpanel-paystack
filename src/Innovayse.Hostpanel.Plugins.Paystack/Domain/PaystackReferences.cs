@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace Innovayse.Hostpanel.Plugins.Paystack.Domain;
 
 /// <summary>
@@ -26,7 +28,7 @@ internal static class PaystackReferences
     public static string ForPayment(string orderNumber)
     {
         ArgumentException.ThrowIfNullOrEmpty(orderNumber);
-        if (orderNumber.Length > MaxLength || !orderNumber.All(IsAllowed))
+        if (!IsValid(orderNumber))
         {
             throw new ArgumentException(
                 "The order number must hold only letters, digits, hyphens, dots and equal signs, "
@@ -35,6 +37,17 @@ internal static class PaystackReferences
         }
 
         return orderNumber;
+    }
+
+    /// <summary>
+    /// Tells whether a text is a reference this plugin could have made: not empty, at most <see cref="MaxLength"/>
+    /// characters, and only the characters Paystack allows.
+    /// </summary>
+    /// <param name="reference">The text; may be <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> when the text passes <see cref="ForPayment"/>.</returns>
+    public static bool IsValid([NotNullWhen(true)] string? reference)
+    {
+        return !string.IsNullOrEmpty(reference) && reference.Length <= MaxLength && reference.All(IsAllowed);
     }
 
     /// <summary>
