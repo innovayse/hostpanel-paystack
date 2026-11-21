@@ -11,7 +11,7 @@ plugin: a separate .NET class library that references only the published `Hostpa
 (the HTTP client factory). Both are excluded from the package output, because the host already loads them.
 
 - Plugin id: `paystack`, type `Payment`, manifest version 2.
-- SDK: `Hostpanel.Sdk` **3.7.0** from nuget.org, pinned in `Directory.Packages.props`.
+- SDK: `Hostpanel.Sdk` **3.11.0** from nuget.org, pinned in `Directory.Packages.props`.
 - Target: `net8.0`.
 - License: proprietary, all rights reserved by Innovayse (see `LICENSE`).
 
