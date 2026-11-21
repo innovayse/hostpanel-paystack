@@ -1,4 +1,5 @@
 using Hostpanel.Sdk.Base;
+using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Http;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.Paystack.Application.Exceptions;
@@ -18,13 +19,15 @@ namespace Innovayse.Hostpanel.Plugins.Paystack.Application;
 /// order number; the payer is sent to the hosted checkout address Paystack returns and pays there. The plugin reads the
 /// transaction by its reference when the host asks for the status, and refunds through Paystack's refund API on
 /// request. Payments settle only through that status call, which the host polls and which always reads Paystack's own
-/// state; the plugin takes no webhook. It does not implement <see cref="IPaymentCancelPlugin"/>: an unpaid transaction
-/// needs no call and is simply never paid. The order number and the description go to Paystack as custom fields of the
-/// transaction metadata. <see cref="PaymentInstruction.Language"/> is not used because Paystack's checkout takes no
-/// language parameter, and <see cref="PaymentInstruction.CustomerRef"/> is not used because this plugin saves no payment
-/// method. Configured from the admin Integrations page through the <c>integration:paystack:*</c> settings.
+/// state. The webhook (<see cref="IPluginEndpoints"/>) is only a hint that asks the host to make that read sooner and
+/// never settles anything. It does not implement <see cref="IPaymentCancelPlugin"/>: an unpaid transaction needs
+/// no call and is simply never paid. The order number and the description go to Paystack as custom fields of the
+/// transaction metadata. <see cref="PaymentInstruction.Language"/> is not used because Paystack's
+/// checkout takes no language parameter, and <see cref="PaymentInstruction.CustomerRef"/> is not used because Paystack
+/// links a payment to its customer by the payer email, not by a customer code. Configured from the admin Integrations
+/// page through the <c>integration:paystack:*</c> settings.
 /// </summary>
-public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin
+public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin, IPluginEndpoints
 {
     /// <summary>
     /// The plugin id as declared in plugin.json.
@@ -223,6 +226,19 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin
         ArgumentNullException.ThrowIfNull(instruction);
         ArgumentException.ThrowIfNullOrWhiteSpace(instruction.RefundId);
         return RefundCoreAsync(instruction.GatewayOrderId, instruction.AmountMinor, instruction.RefundId, ct);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Answers the Paystack webhook (<see cref="PaystackWebhookEndpoint"/>). The key is read per call, since the
+    /// administrator may change it while the plugin is loaded.
+    /// </remarks>
+    public async Task<PluginReply> HandleAsync(PluginCall call, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(call);
+
+        var endpoint = new PaystackWebhookEndpoint(GetConfig(PaystackConfigKeys.ApiKey), Logger);
+        return await endpoint.HandleAsync(call, ct);
     }
 
     /// <summary>

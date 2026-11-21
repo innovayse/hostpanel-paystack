@@ -6,6 +6,16 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0]
+
+### Added
+
+- A webhook for `charge.success`. The plugin declares the `endpoints` capability and one callback route, `/webhook`. A delivery is checked against the `x-paystack-signature` header, the HMAC SHA-512 of the raw body made with the secret key, so there is no new setting. A signed `charge.success` for a reference this plugin could have made asks the host to read that order now. The webhook never marks a payment paid: the host reads the status itself, and the plugin works the same without the webhook. A missing or wrong signature is refused with a plain answer, and every other signed event is acknowledged and ignored. The webhook address is pasted in the Paystack dashboard under Settings, API Keys and Webhooks.
+
+### Changed
+
+- `minHostVersion` is 0.8.0, because the webhook asks the host to read an order through the payment host API that comes with that version. A host that ignores the request is still covered by the status call.
+
 ## [1.2.0]
 
 ### Changed

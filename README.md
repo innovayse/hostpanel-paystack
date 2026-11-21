@@ -19,7 +19,7 @@ plugin: a separate .NET class library that references only the published `Hostpa
 
 | Host operation | Paystack API | Notes |
 |---|---|---|
-| Start a payment | `POST /transaction/initialize` | The amount is the invoice amount in minor units, sent as a JSON number unchanged, with the configured currency, the payer's email from the host (the configured customer email when the host knows none), the host return address as `callback_url` the host order number as the `reference`, and the order number and the description (cut to 255 characters) as `metadata.custom_fields`, so the payment can be matched with its invoice in the Paystack dashboard. The payment language and the saved customer reference of the instruction are not used: the checkout takes no language parameter, and the plugin saves no payment method. The host makes the order number unique per attempt, so the reference is the gateway order id and a duplicate reference can only appear for a repeat within the same second, which meets Paystack's refusal of a reference it already holds instead of opening a second transaction. An order number with a character other than letters, digits, `-`, `.` and `=`, or longer than 64 characters, is refused before any call. The payer is sent to `authorization_url`, which must be `https`, on the default port, carry no credentials and name `paystack.com` or a subdomain of it, or the payment is refused with an error. |
+| Start a payment | `POST /transaction/initialize` | The amount is the invoice amount in minor units, sent as a JSON number unchanged, with the configured currency, the payer's email from the host (the configured customer email when the host knows none), the host return address as `callback_url` the host order number as the `reference`, and the order number and the description (cut to 255 characters) as `metadata.custom_fields`, so the payment can be matched with its invoice in the Paystack dashboard. The payment language and the customer reference of the instruction are not used: the checkout takes no language parameter, and Paystack links a payment to its customer by the payer email. The host makes the order number unique per attempt, so the reference is the gateway order id and a duplicate reference can only appear for a repeat within the same second, which meets Paystack's refusal of a reference it already holds instead of opening a second transaction. An order number with a character other than letters, digits, `-`, `.` and `=`, or longer than 64 characters, is refused before any call. The payer is sent to `authorization_url`, which must be `https`, on the default port, carry no credentials and name `paystack.com` or a subdomain of it, or the payment is refused with an error. |
 | Read the status | `GET /transaction/verify/{reference}` | A `success` transaction that passes the checks in "Settlement" is `Paid`, with the reference, the amount and the currency for the host to compare with the invoice. Every other status, known or not, is pending. A reference Paystack does not know (HTTP 404) is declined; any other refusal and every outage is raised, so the host asks again. |
 | Refund | `GET /refund`, `GET /transaction/verify/{reference}`, then `POST /refund` | A refund of the exact amount, with the host refund id written into the merchant note. `pending`, `processing` and `processed` are accepted; `failed`, `needs-attention` and unknown statuses are raised, never reported as done. |
 
@@ -42,9 +42,19 @@ Other currencies Paystack may offer are not in the list because the plugin has n
 
 ## Settlement
 
-Payments settle only through the host's status polling: the host calls `GetStatusAsync`, which reads Paystack's own state of the
-transaction every time. The plugin takes no webhook and declares no capability, route or external origin: a notification could only
-repeat what the status call already reads from Paystack, and the plugin would act on nothing in it.
+Payments settle only through the host's status call: the host calls `GetStatusAsync`, which reads Paystack's own state of the
+transaction every time. The webhook never settles anything. It is a hint that a payment probably changed, and the plugin answers
+it by asking the host to read that one order now.
+
+To use it, open the Paystack dashboard under Settings, API Keys and Webhooks and paste the address of the plugin callback,
+`https://<your panel>/api/plugins/paystack/callback/webhook`, as the webhook URL (Paystack takes it from the dashboard only, not per
+payment). Paystack signs every delivery with the HMAC SHA-512 of the raw body, made with the same secret key as the API calls, in
+the `x-paystack-signature` header, so there is no second secret to save. The plugin checks the signature before it reads the body
+and refuses a delivery whose signature is missing or wrong with a plain answer that says nothing about why. A signed `charge.success`
+for a reference this plugin could have made asks the host to read the order; every other signed event is acknowledged and ignored,
+so Paystack does not deliver it again. The plugin works the same without the webhook: the host also reads pending orders on its own
+schedule, and a host that does not offer the read request still gets an acknowledgement. The plugin declares the `endpoints`
+capability and one callback route, and no external origin.
 
 A paid status is trusted only when the answer names the requested reference, the configured currency and a positive whole amount in
 minor units. A `success` answer that fails any of these stays pending and a warning is logged, so a payment is never credited
@@ -107,8 +117,8 @@ Layout:
 
 ```
 src/Innovayse.Hostpanel.Plugins.Paystack/
-  Domain/            currencies, amounts, status words, key and address checks, refund ledger, value types, enums
-  Application/       PaystackPaymentGateway (the entry point), status mapping, Exceptions/ (the refund that is not confirmed), Interfaces/IPaystackApi (the port)
+  Domain/            currencies, amounts, status words, key and address checks, webhook signature and event, refund ledger, value types, enums
+  Application/       PaystackPaymentGateway (the entry point), status mapping, PaystackWebhookEndpoint, Exceptions/ (the refund that is not confirmed), Interfaces/IPaystackApi (the port)
   Infrastructure/    PaystackApiClient, request bodies, endpoints, Dtos/ (Paystack JSON), Configuration/, Exceptions/
   plugin.json        the manifest shipped in the package
   assets/icon.png    the plugin icon named by "icon" in plugin.json
@@ -147,6 +157,8 @@ answers. Confirm it with a test account before going live:
 - A second initialize with a reference Paystack already holds is refused (HTTP 400, `duplicate_reference`) and opens no second
   transaction. The host makes the order number unique per attempt, so a duplicate reference can only appear for a repeat
   within the same second, and that repeat raises instead of creating another payment.
+- Paystack signs a webhook with the HMAC SHA-512 (lower case hexadecimal) of the raw body made with the secret key, in the
+  `x-paystack-signature` header, and a `charge.success` event carries `data.reference`, the reference sent on initialize.
 - A payer who pays with the email the plugin records is not asked for another one, and Paystack accepts the payer's address from the host or the configured fallback.
 - The verify call answers `data.status`, `data.reference`, `data.amount` (a number in the lowest unit) and `data.currency`, and
   answers HTTP 404 for a reference it does not know and for nothing else.

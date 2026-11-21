@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
+using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Manifest;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.Paystack.Application;
 using Innovayse.Hostpanel.Plugins.Paystack.Domain;
@@ -59,19 +61,35 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The plugin declares no capability, no route and no external origin: settlement is the host polling the status,
-    /// so there is nothing to receive and no page to frame.
+    /// The plugin declares the endpoints capability and the one webhook callback, the gateway implements the endpoint
+    /// interface, and no panel route and no external origin is declared: the payer is sent away to the checkout and no
+    /// page is framed.
     /// </summary>
     [Fact]
-    public void Manifest_Loaded_DeclaresNoCapabilitiesRoutesOrOrigins()
+    public void Manifest_Loaded_DeclaresOnlyTheWebhookCallback()
     {
         var manifest = PluginFiles.LoadManifest();
 
-        Assert.Empty(manifest.Capabilities);
-        Assert.Empty(manifest.Api.Callbacks);
+        Assert.Equal(new[] { PluginCapabilities.Endpoints }, manifest.Capabilities.ToArray());
+        var route = Assert.Single(manifest.Api.Callbacks);
+        Assert.Equal(PluginRouteMethod.Post, route.Method);
+        Assert.Equal(PaystackWebhookEndpoint.Route, route.Path);
+        Assert.Empty(manifest.Api.CallbackProblems());
         Assert.Empty(manifest.Api.Client);
         Assert.Empty(manifest.Api.Admin);
         Assert.Empty(manifest.ExternalOrigins);
+        Assert.True(typeof(IPluginEndpoints).IsAssignableFrom(typeof(PaystackPaymentGateway)));
+    }
+
+    /// <summary>
+    /// The webhook asks the host to read an order, which needs the host that offers the payment host API.
+    /// </summary>
+    [Fact]
+    public void Manifest_Loaded_RequiresAHostThatOffersTheOrderRead()
+    {
+        var minimum = Version.Parse(PluginFiles.LoadManifest().MinHostVersion!);
+
+        Assert.True(minimum >= new Version(0, 8, 0));
     }
 
     /// <summary>

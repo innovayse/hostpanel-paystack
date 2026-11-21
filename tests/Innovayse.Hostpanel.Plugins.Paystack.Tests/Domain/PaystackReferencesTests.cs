@@ -50,6 +50,34 @@ public sealed class PaystackReferencesTests
     }
 
     /// <summary>
+    /// <see cref="PaystackReferences.IsValid"/> agrees with <see cref="PaystackReferences.ForPayment"/>: it takes what
+    /// that accepts and refuses what that refuses, without throwing.
+    /// </summary>
+    /// <param name="text">The text.</param>
+    /// <param name="expected">Whether it is a valid reference.</param>
+    [Theory]
+    [InlineData("INV-1001", true)]
+    [InlineData("inv.1001=a", true)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    [InlineData("INV 1001", false)]
+    [InlineData("INV_1001", false)]
+    public void IsValid_Text_AgreesWithForPayment(string? text, bool expected)
+    {
+        Assert.Equal(expected, PaystackReferences.IsValid(text));
+    }
+
+    /// <summary>
+    /// A text one character over the limit is not a valid reference, and one at the limit is.
+    /// </summary>
+    [Fact]
+    public void IsValid_AroundTheLimit_AcceptsTheLimitOnly()
+    {
+        Assert.True(PaystackReferences.IsValid(new string('a', PaystackReferences.MaxLength)));
+        Assert.False(PaystackReferences.IsValid(new string('a', PaystackReferences.MaxLength + 1)));
+    }
+
+    /// <summary>
     /// An order number longer than the limit is refused.
     /// </summary>
     [Fact]
