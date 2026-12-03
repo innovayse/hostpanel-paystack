@@ -277,7 +277,7 @@ public sealed class PaystackPaymentGateway :
         ArgumentException.ThrowIfNullOrWhiteSpace(instruction.RefundId);
         var refund = await RefundCoreAsync(
             instruction.GatewayOrderId, instruction.AmountMinor, instruction.RefundId, ct);
-        return (refund.Id, refund.Status);
+        return refund.Id;
     }
 
     /// <inheritdoc/>
@@ -513,7 +513,7 @@ public sealed class PaystackPaymentGateway :
             throw new PaystackRefundNotDoneException(refund.Status);
         }
 
-        return refund.Id;
+        return (refund.Id, refund.Status);
     }
 
     /// <summary>
