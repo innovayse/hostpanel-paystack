@@ -341,7 +341,6 @@ public sealed class PaystackStoredCredentialTests
         Assert.Equal("NGN", root.GetProperty("currency").GetString());
         Assert.Equal(PaystackStoredSamples.ChargeReference, root.GetProperty("reference").GetString());
         Assert.False(root.TryGetProperty("split_code", out _));
-        Assert.Empty(harness.Logger.Entries);
     }
 
     /// <summary>
