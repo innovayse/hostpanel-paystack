@@ -1,3 +1,4 @@
+using Hostpanel.Sdk.Plugins.Store;
 using Innovayse.Hostpanel.Plugins.Paystack.Application;
 using Innovayse.Hostpanel.Plugins.Paystack.Infrastructure.Configuration;
 using Microsoft.Extensions.Configuration;
@@ -15,7 +16,7 @@ internal sealed class GatewayHarness
     public const string ApiKey = "sk_test_secret-KEY-VALUE";
 
     /// <summary>
-    /// The customer email every harness is configured with.
+    /// The payer email the tests put on a payment instruction.
     /// </summary>
     public const string PayerEmail = "billing@example.com";
 
@@ -33,7 +34,6 @@ internal sealed class GatewayHarness
             [Key(PaystackConfigKeys.ApiKey)] = ApiKey,
             [Key(PaystackConfigKeys.Mode)] = "test",
             [Key(PaystackConfigKeys.Currency)] = "NGN",
-            [Key(PaystackConfigKeys.PayerEmail)] = PayerEmail,
         };
         foreach (var (name, value) in overrides ?? new Dictionary<string, string?>())
         {
@@ -42,7 +42,7 @@ internal sealed class GatewayHarness
 
         Configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         Gateway = new PaystackPaymentGateway(
-            Configuration, Logger, new HttpClient(Handler), time ?? TimeProvider.System);
+            Configuration, Logger, new HttpClient(Handler), time ?? TimeProvider.System, Store);
     }
 
     /// <summary>
@@ -59,6 +59,11 @@ internal sealed class GatewayHarness
     {
         Configuration[Key(name)] = value;
     }
+
+    /// <summary>
+    /// Gets the plugin store the gateway keeps the default stored method in.
+    /// </summary>
+    public InMemoryPluginStore Store { get; } = new();
 
     /// <summary>
     /// Gets the fake Paystack the gateway talks to.

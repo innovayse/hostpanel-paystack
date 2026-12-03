@@ -20,7 +20,7 @@ public sealed class PaystackConfigurationTests
     /// A payment the tests try to start with a wrong key.
     /// </summary>
     private static readonly PaymentInstruction Instruction = new(
-        "INV-1001", 1050000, "https://panel.example/invoices/1001", null, null);
+        "INV-1001", 1050000, "https://panel.example/invoices/1001", null, null, PayerEmail: GatewayHarness.PayerEmail);
 
     /// <summary>
     /// The test mode, written exactly or left empty, accepts a test key, and the live mode accepts a live key; the call

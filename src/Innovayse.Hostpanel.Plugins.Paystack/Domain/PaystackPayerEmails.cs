@@ -5,7 +5,7 @@ namespace Innovayse.Hostpanel.Plugins.Paystack.Domain;
 
 /// <summary>
 /// Checks the email address sent to Paystack as the customer of a payment. Paystack requires one: it is the payer's
-/// address from the host, or the one the merchant configures when the host knows none.
+/// own address from the host, and a payment without one is refused.
 /// </summary>
 internal static class PaystackPayerEmails
 {

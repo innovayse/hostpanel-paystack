@@ -103,4 +103,14 @@ public sealed class PaystackStatusWordsTests
     {
         Assert.Equal(PaystackRefundStatus.Unknown, PaystackStatusWords.ToRefundStatus(word));
     }
+
+    /// <summary>
+    /// A refund Paystack reversed is read as its own status, written exactly.
+    /// </summary>
+    [Fact]
+    public void ToRefundStatus_ReversedWord_IsTheReversedStatus()
+    {
+        Assert.Equal(PaystackRefundStatus.Reversed, PaystackStatusWords.ToRefundStatus("reversed"));
+        Assert.Equal(PaystackRefundStatus.Unknown, PaystackStatusWords.ToRefundStatus("Reversed"));
+    }
 }

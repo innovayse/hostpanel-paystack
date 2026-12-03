@@ -17,6 +17,11 @@ internal sealed record PaystackWebhookEvent(PaystackWebhookEventKind Kind, strin
     private const string ChargeSuccessName = "charge.success";
 
     /// <summary>
+    /// The start of the name of every refund event.
+    /// </summary>
+    private const string RefundEventPrefix = "refund.";
+
+    /// <summary>
     /// Reads a delivery body.
     /// </summary>
     /// <param name="body">The raw body of a delivery whose signature was already checked.</param>
@@ -32,11 +37,19 @@ internal sealed record PaystackWebhookEvent(PaystackWebhookEventKind Kind, strin
                 return null;
             }
 
-            var kind = TextOf(root, "event") == ChargeSuccessName
-                ? PaystackWebhookEventKind.ChargeSuccess
-                : PaystackWebhookEventKind.Other;
+            var name = TextOf(root, "event");
+            var kind = name switch
+            {
+                ChargeSuccessName => PaystackWebhookEventKind.ChargeSuccess,
+                not null when name.StartsWith(RefundEventPrefix, StringComparison.Ordinal)
+                    => PaystackWebhookEventKind.RefundChanged,
+                _ => PaystackWebhookEventKind.Other,
+            };
+
+            // A charge names its transaction as the reference; a refund names the transaction it belongs to.
+            var member = kind == PaystackWebhookEventKind.RefundChanged ? "transaction_reference" : "reference";
             var reference = root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object
-                ? TextOf(data, "reference")
+                ? TextOf(data, member)
                 : null;
             return new PaystackWebhookEvent(kind, reference);
         }

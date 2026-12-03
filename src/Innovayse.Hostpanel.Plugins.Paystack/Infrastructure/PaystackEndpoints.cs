@@ -1,7 +1,7 @@
 namespace Innovayse.Hostpanel.Plugins.Paystack.Infrastructure;
 
 /// <summary>
-/// The Paystack endpoints this plugin calls, from the Transactions and Refunds documentation. The plugin calls one host
+/// The Paystack endpoints this plugin calls, from the Transactions, Customers and Refunds documentation. The plugin calls one host
 /// in both modes and lets the key choose the environment, which the README lists as an assumption to confirm.
 /// </summary>
 internal static class PaystackEndpoints
@@ -22,6 +22,21 @@ internal static class PaystackEndpoints
     public const string Refunds = "/refund";
 
     /// <summary>
+    /// The path that creates a customer with a POST.
+    /// </summary>
+    public const string Customers = "/customer";
+
+    /// <summary>
+    /// The path that charges an authorization with a POST.
+    /// </summary>
+    public const string ChargeAuthorization = "/transaction/charge_authorization";
+
+    /// <summary>
+    /// The path that deactivates an authorization with a POST.
+    /// </summary>
+    public const string DeactivateAuthorization = "/customer/authorization/deactivate";
+
+    /// <summary>
     /// The most refunds one page of the list holds, and the page size asked for.
     /// </summary>
     public const int MaxRefundsPerPage = 100;
@@ -40,6 +55,26 @@ internal static class PaystackEndpoints
     /// The query key that sets the page size of the list.
     /// </summary>
     private const string PerPageKey = "perPage";
+
+    /// <summary>
+    /// Gets the path that reads one customer by its code or its email address.
+    /// </summary>
+    /// <param name="codeOrEmail">The customer code or email; escaped so it can never change the path.</param>
+    /// <returns>The path.</returns>
+    public static string Customer(string codeOrEmail)
+    {
+        return Customers + "/" + Uri.EscapeDataString(codeOrEmail);
+    }
+
+    /// <summary>
+    /// Gets the path that reads one refund.
+    /// </summary>
+    /// <param name="refundId">The refund id; escaped so it can never change the path.</param>
+    /// <returns>The path.</returns>
+    public static string Refund(string refundId)
+    {
+        return Refunds + "/" + Uri.EscapeDataString(refundId);
+    }
 
     /// <summary>
     /// Gets the path that reads one transaction.

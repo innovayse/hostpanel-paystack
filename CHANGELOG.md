@@ -6,6 +6,27 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.4.0]
+
+### Added
+
+- Saved cards for renewals (`IStoredCredentialPlugin`, capability `storedCredentials`). The customer of a client is found or created by email; a payment the host asks to keep the card of is marked in the transaction metadata and, once paid, reports the card as the saved method when Paystack recorded the payment for the same customer and the authorization is reusable and unexpired; saved cards are listed live from the customer, one is made the default (kept in the plugin store), removed (deactivated, only when it is the customer's own) and charged without the payer with `POST /transaction/charge_authorization`. A charge uses a reference made from the host idempotency key and reads it first, so a retry never charges twice; `FindChargeAsync` answers by the same reference. A standalone save is not possible at Paystack and is not supported.
+- `channels` setting: the checkout channels to offer, sent for each payment only when they work in the currency of the payment.
+- `split_code` and `subaccount` settings: share every payment, and every charge of a saved card, with a split or a subaccount. Both set, or a malformed code, refuses the payment.
+- `all_currencies` setting and multi-currency support from `Hostpanel.Sdk` 3.19.0: with it on, `AcceptsCurrency` accepts GHS, KES, NGN, USD and ZAR and the payment and the charge use the currency of the invoice; a paid status is trusted in any accepted currency.
+- `IPaymentReturnPlugin` (capability `paymentReturn`): the `reference` and `trxref` of the return address are checked against the payment, and a return that names another transaction is not read.
+- `IPaymentRefundStatePlugin`: a refund Paystack has queued is reported as pending and read again with `GET /refund/{id}` until it is processed, failed or reversed. A reversed refund moved no money, so a retry makes a new one.
+- The webhook also acts on signed `refund.*` events, which ask the host to read the order named by `data.transaction_reference`.
+
+### Changed
+
+- Built on `Hostpanel.Sdk` 3.19.0 and `minHostVersion` is 0.12.0.
+- The README says which Paystack behaviours were checked against the Paystack OpenAPI description and which are still to confirm, and why the `mode` setting stays.
+
+### Removed
+
+- The `payer_email` setting. A payment whose payer has no address on file is now refused before any call instead of being recorded under one shared customer, which would have mixed payments and, with saved cards, cards. The host passes the payer's own address.
+
 ## [1.3.0]
 
 ### Added

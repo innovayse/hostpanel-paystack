@@ -10,4 +10,8 @@ namespace Innovayse.Hostpanel.Plugins.Paystack.Domain;
 /// <param name="MerchantNote">
 /// The note recorded on the refund, which carries the host refund id for a refund this plugin made.
 /// </param>
-internal sealed record PaystackRefund(string? Id, PaystackRefundStatus Status, string? MerchantNote);
+/// <param name="TransactionReference">
+/// The reference of the transaction the refund belongs to, when Paystack stated it.
+/// </param>
+internal sealed record PaystackRefund(
+    string? Id, PaystackRefundStatus Status, string? MerchantNote, string? TransactionReference = null);

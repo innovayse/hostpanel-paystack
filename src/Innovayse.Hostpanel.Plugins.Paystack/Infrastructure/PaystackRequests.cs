@@ -46,9 +46,14 @@ internal static class PaystackRequests
     /// <param name="reference">The transaction reference, which is the host order number.</param>
     /// <param name="currency">The currency of the amount.</param>
     /// <param name="payerEmail">The email address Paystack records as the customer.</param>
+    /// <param name="options">The channels, the split and the customer to keep the method for.</param>
     /// <returns>The JSON body.</returns>
     public static string Initialize(
-        PaymentInstruction instruction, string reference, PaystackCurrency currency, string payerEmail)
+        PaymentInstruction instruction,
+        string reference,
+        PaystackCurrency currency,
+        string payerEmail,
+        PaystackCheckoutOptions options)
     {
         var fields = new List<PaystackCustomFieldWire>
         {
@@ -69,8 +74,54 @@ internal static class PaystackRequests
             currency.Alpha,
             reference,
             instruction.ReturnUrl,
-            new PaystackMetadataWire(fields));
+            new PaystackMetadataWire(fields, options.SaveForCustomer),
+            options.Channels.Count == 0 ? null : options.Channels.Select(PaystackChannels.WireWord).ToList(),
+            options.Split.SplitCode,
+            options.Split.Subaccount);
         return JsonSerializer.Serialize(body);
+    }
+
+    /// <summary>
+    /// Builds the body of the call that creates a customer.
+    /// </summary>
+    /// <param name="email">The customer's email address.</param>
+    /// <param name="name">The name to record, or <see langword="null"/> for none.</param>
+    /// <returns>The JSON body.</returns>
+    public static string Customer(string email, string? name)
+    {
+        return JsonSerializer.Serialize(new PaystackCustomerBodyWire(email, name));
+    }
+
+    /// <summary>
+    /// Builds the body of the call that charges an authorization.
+    /// </summary>
+    /// <param name="email">The email address of the customer the authorization belongs to.</param>
+    /// <param name="amountMinor">The amount to charge, in minor units.</param>
+    /// <param name="authorizationCode">The authorization to charge.</param>
+    /// <param name="reference">The transaction reference, made from the host idempotency key.</param>
+    /// <param name="currency">The currency of the amount.</param>
+    /// <param name="split">How the payment is shared.</param>
+    /// <returns>The JSON body.</returns>
+    public static string Charge(
+        string email,
+        long amountMinor,
+        string authorizationCode,
+        string reference,
+        PaystackCurrency currency,
+        PaystackSplit split)
+    {
+        return JsonSerializer.Serialize(new PaystackChargeBodyWire(
+            email, amountMinor, authorizationCode, reference, currency.Alpha, split.SplitCode, split.Subaccount));
+    }
+
+    /// <summary>
+    /// Builds the body of the call that deactivates an authorization.
+    /// </summary>
+    /// <param name="authorizationCode">The authorization to deactivate.</param>
+    /// <returns>The JSON body.</returns>
+    public static string Deactivate(string authorizationCode)
+    {
+        return JsonSerializer.Serialize(new PaystackDeactivateBodyWire(authorizationCode));
     }
 
     /// <summary>

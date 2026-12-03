@@ -138,7 +138,9 @@ public sealed class PaystackWebhookTests
     /// <param name="body">The signed body.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Theory]
+    [InlineData("{\"event\":\"charge.dispute.create\",\"data\":{\"reference\":\"INV-1001\"}}")]
     [InlineData("{\"event\":\"refund.processed\",\"data\":{\"reference\":\"INV-1001\"}}")]
+    [InlineData("{\"event\":\"refund.processed\",\"data\":{\"transaction_reference\":\"INV 1001\"}}")]
     [InlineData("{\"event\":\"charge.success\",\"data\":{}}")]
     [InlineData("{\"event\":\"charge.success\",\"data\":{\"reference\":\"INV 1001\"}}")]
     [InlineData("{\"event\":\"charge.success\",\"data\":{\"reference\":\"\"}}")]
@@ -209,5 +211,30 @@ public sealed class PaystackWebhookTests
         Assert.Equal(PluginReplyKind.Problem, other.Kind);
         Assert.Equal((int)HttpStatusCode.NotFound, other.Status);
         Assert.Empty(host.Requested);
+    }
+
+    /// <summary>
+    /// A signed refund event asks the host to read the order the refund belongs to, named by the transaction reference
+    /// of the event, so the host learns where the refund stands sooner.
+    /// </summary>
+    /// <param name="name">The refund event.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("refund.pending")]
+    [InlineData("refund.processing")]
+    [InlineData("refund.processed")]
+    [InlineData("refund.failed")]
+    public async Task HandleAsync_SignedRefundEvent_AsksTheHostToReadTheOrderOfTheTransaction(string name)
+    {
+        var harness = new GatewayHarness();
+        var host = new RecordingPaymentHost();
+        var body = "{\"event\":\"" + name + "\",\"data\":{\"status\":\"processed\",\"transaction_reference\":\""
+            + PaystackSamples.Reference + "\",\"refund_reference\":\"r-1\"}}";
+
+        var reply = await DeliverAsync(harness, body, host);
+
+        Assert.Equal((int)HttpStatusCode.OK, reply.Status);
+        Assert.Equal(new[] { PaystackSamples.Reference }, host.Requested);
+        Assert.Empty(harness.Handler.Requests);
     }
 }

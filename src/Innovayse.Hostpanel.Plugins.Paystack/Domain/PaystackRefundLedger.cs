@@ -53,7 +53,17 @@ internal static class PaystackRefundLedger
     }
 
     /// <summary>
-    /// Finds the earlier refund a repeated request stands for. A refund that failed moved no money and is skipped; one
+    /// Tells whether a refund ended without moving money to the payer, so a retry may make a new one.
+    /// </summary>
+    /// <param name="refund">The refund.</param>
+    /// <returns><see langword="true"/> for a failed or reversed refund.</returns>
+    public static bool DidNotStand(PaystackRefund refund)
+    {
+        return refund.Status is PaystackRefundStatus.Failed or PaystackRefundStatus.Reversed;
+    }
+
+    /// <summary>
+    /// Finds the earlier refund a repeated request stands for. A refund that failed or was reversed moved no money and is skipped; one
     /// whose outcome is not certain is returned, so the caller can refuse instead of refunding twice. The answer does
     /// not depend on the order of the list: a refund that stands is preferred to one whose outcome is not certain.
     /// </summary>
@@ -68,7 +78,7 @@ internal static class PaystackRefundLedger
         var note = NoteFor(refundId);
         var matches = refunds
             .Where(r => string.Equals(r.MerchantNote, note, StringComparison.Ordinal))
-            .Where(r => r.Status != PaystackRefundStatus.Failed)
+            .Where(r => !DidNotStand(r))
             .ToList();
         return matches.FirstOrDefault(Counts) ?? matches.FirstOrDefault();
     }

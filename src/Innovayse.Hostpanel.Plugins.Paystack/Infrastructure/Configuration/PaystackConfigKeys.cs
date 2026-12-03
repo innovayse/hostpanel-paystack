@@ -21,7 +21,22 @@ internal static class PaystackConfigKeys
     public const string Currency = "currency";
 
     /// <summary>
-    /// The email address Paystack records as the customer of a payment when the host passes none.
+    /// Whether the plugin charges in every currency it supports, not only the configured one.
     /// </summary>
-    public const string PayerEmail = "payer_email";
+    public const string AllCurrencies = "all_currencies";
+
+    /// <summary>
+    /// The channels the checkout offers, as words separated by commas.
+    /// </summary>
+    public const string Channels = "channels";
+
+    /// <summary>
+    /// The code of the transaction split every payment is shared by.
+    /// </summary>
+    public const string SplitCode = "split_code";
+
+    /// <summary>
+    /// The code of the subaccount every payment is shared with.
+    /// </summary>
+    public const string Subaccount = "subaccount";
 }

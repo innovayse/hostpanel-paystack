@@ -1,7 +1,10 @@
 using Hostpanel.Sdk.Base;
 using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Http;
+using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Payment;
+using Hostpanel.Sdk.Plugins.Store;
+using Hostpanel.Sdk.Plugins.StoredCredentials;
 using Innovayse.Hostpanel.Plugins.Paystack.Application.Exceptions;
 using Innovayse.Hostpanel.Plugins.Paystack.Application.Interfaces;
 using Innovayse.Hostpanel.Plugins.Paystack.Domain;
@@ -22,12 +25,15 @@ namespace Innovayse.Hostpanel.Plugins.Paystack.Application;
 /// state. The webhook (<see cref="IPluginEndpoints"/>) is only a hint that asks the host to make that read sooner and
 /// never settles anything. It does not implement <see cref="IPaymentCancelPlugin"/>: an unpaid transaction needs
 /// no call and is simply never paid. The order number and the description go to Paystack as custom fields of the
-/// transaction metadata. <see cref="PaymentInstruction.Language"/> is not used because Paystack's
-/// checkout takes no language parameter, and <see cref="PaymentInstruction.CustomerRef"/> is not used because Paystack
-/// links a payment to its customer by the payer email, not by a customer code. Configured from the admin Integrations
-/// page through the <c>integration:paystack:*</c> settings.
+/// transaction metadata. <see cref="PaymentInstruction.Language"/> is not used because Paystack's checkout takes no
+/// language parameter. A payer's card can be kept (<see cref="IStoredCredentialPlugin"/>): Paystack stores a reusable
+/// authorization on the customer when a payment is made, and a later charge needs no payer. A refund can finish after
+/// the call that starts it (<see cref="IPaymentRefundStatePlugin"/>), and the return of the payer is checked before the
+/// status is read (<see cref="IPaymentReturnPlugin"/>). Configured from the admin Integrations page through the
+/// <c>integration:paystack:*</c> settings.
 /// </summary>
-public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin, IPluginEndpoints
+public sealed class PaystackPaymentGateway :
+    PaymentGatewayBase, IStoredCredentialPlugin, IPaymentReturnPlugin, IPaymentRefundStatePlugin, IPluginEndpoints
 {
     /// <summary>
     /// The plugin id as declared in plugin.json.
@@ -50,6 +56,11 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin,
     private const string LiveModeName = "live";
 
     /// <summary>
+    /// The names of the return parameters that carry the reference of the payment.
+    /// </summary>
+    private static readonly string[] ReturnReferenceNames = ["reference", "trxref"];
+
+    /// <summary>
     /// HTTP client used for every call to Paystack.
     /// </summary>
     private readonly HttpClient _http;
@@ -58,6 +69,16 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin,
     /// The shared HTTP steps, on the clock the timeout of every call runs on.
     /// </summary>
     private readonly PluginHttp _pluginHttp;
+
+    /// <summary>
+    /// The clock the timeout of every call runs on, and which tells whether a saved card has expired.
+    /// </summary>
+    private readonly TimeProvider _time;
+
+    /// <summary>
+    /// The plugin store the host provides, which keeps the default stored method of each customer.
+    /// </summary>
+    private readonly IPluginStore _store;
 
     /// <summary>
     /// Guards <see cref="_client"/> and <see cref="_clientOptions"/>, which concurrent calls read and replace.
@@ -80,11 +101,13 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin,
     /// <param name="configuration">Composed configuration carrying the integration settings.</param>
     /// <param name="logger">Structured logger, also passed through to the API client.</param>
     /// <param name="httpClientFactory">Factory for the outbound HTTP client.</param>
+    /// <param name="store">The plugin store the host provides.</param>
     public PaystackPaymentGateway(
         IConfiguration configuration,
         ILogger<PaystackPaymentGateway> logger,
-        IHttpClientFactory httpClientFactory)
-        : this(configuration, logger, httpClientFactory.CreateClient(PluginId), TimeProvider.System)
+        IHttpClientFactory httpClientFactory,
+        IPluginStore store)
+        : this(configuration, logger, httpClientFactory.CreateClient(PluginId), TimeProvider.System, store)
     {
     }
 
@@ -97,19 +120,33 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin,
     /// <param name="logger">Structured logger, also passed through to the API client.</param>
     /// <param name="httpClient">HTTP client used for Paystack calls.</param>
     /// <param name="time">The clock the timeout of every call runs on.</param>
+    /// <param name="store">The plugin store.</param>
     internal PaystackPaymentGateway(
         IConfiguration configuration,
         ILogger<PaystackPaymentGateway> logger,
         HttpClient httpClient,
-        TimeProvider time)
+        TimeProvider time,
+        IPluginStore store)
         : base(PluginId, configuration, logger)
     {
         _http = httpClient;
+        _time = time;
+        _store = store;
         _pluginHttp = new PluginHttp(time);
     }
 
     /// <inheritdoc/>
     public string CurrencyCode => ConfiguredCurrency().Numeric;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The plugin charges in the configured currency, and in every currency it supports when the
+    /// <c>all_currencies</c> setting is on. It never throws, so the host can ask whatever is saved.
+    /// </remarks>
+    public bool AcceptsCurrency(string currencyNumeric)
+    {
+        return AcceptedCurrencies(false).Any(c => string.Equals(c.Numeric, currencyNumeric, StringComparison.Ordinal));
+    }
 
     /// <inheritdoc/>
     /// <remarks>
@@ -121,9 +158,10 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin,
     /// <exception cref="ArgumentOutOfRangeException">The amount is not above zero.</exception>
     /// <exception cref="ArgumentException">The order number cannot be used as a Paystack reference.</exception>
     /// <exception cref="InvalidOperationException">
-    /// A setting is missing or not usable (the key does not match the mode, the currency is not supported), the payment
-    /// carries no payer email and the customer email setting is not an address, or Paystack named another
-    /// transaction than the one asked for, or a checkout address that is not an https address on a Paystack host.
+    /// A setting is missing or not usable (the key does not match the mode, the currency is not supported, the channels,
+    /// split code or subaccount are malformed), the payment carries no payer email or a currency the plugin does not
+    /// charge in, or Paystack named another transaction than the one asked for, or a checkout address that is not an
+    /// https address on a Paystack host.
     /// </exception>
     /// <exception cref="PaystackApiException">Paystack refused the call or could not be reached.</exception>
     public async Task<PaymentSession> CreatePaymentAsync(PaymentInstruction instruction, CancellationToken ct)
@@ -131,9 +169,20 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin,
         ArgumentNullException.ThrowIfNull(instruction);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(instruction.AmountMinor);
         var reference = PaystackReferences.ForPayment(instruction.OrderNumber);
+        var currency = CurrencyOf(instruction.Currency);
+        var payerEmail = PaystackPayerEmails.IsValid(instruction.PayerEmail)
+            ? instruction.PayerEmail
+            : throw new InvalidOperationException("Paystack: the payment carries no payer email, which Paystack requires.");
 
-        var checkout = await CreateClient()
-            .InitializeAsync(instruction, reference, ConfiguredCurrency(), PayerEmailOf(instruction), ct);
+        // A method is kept only for a customer the host named in the form Paystack uses; any other reference stores
+        // nothing, which the host reads as not saved and never as a failure of the payment.
+        var saveFor = instruction.SavePaymentMethod && PaystackIdentifiers.IsCustomerCode(instruction.CustomerRef)
+            ? instruction.CustomerRef
+            : null;
+        var options = new PaystackCheckoutOptions(
+            PaystackChannels.ForCurrency(ConfiguredChannels(), currency), ConfiguredSplit(), saveFor);
+
+        var checkout = await CreateClient().InitializeAsync(instruction, reference, currency, payerEmail, options, ct);
 
         // The payer is sent to the address Paystack names, so it must be Paystack's own and not whatever an answer
         // says; and the transaction must be the one asked for, or it could never be read back.
@@ -170,7 +219,8 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin,
             return PaystackTransactionStatusMapper.NotFound();
         }
 
-        var reading = PaystackTransactionStatusMapper.Map(transaction, gatewayOrderId, ConfiguredCurrency());
+        var reading = PaystackTransactionStatusMapper.Map(
+            transaction, gatewayOrderId, AcceptedCurrencies(true), _time.GetUtcNow());
         if (reading.PaidAnswerUnusable)
         {
             Logger.LogWarning(
@@ -195,9 +245,9 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin,
     /// </exception>
     /// <exception cref="PaystackApiException">Paystack refused the call or could not be reached.</exception>
     /// <exception cref="PaystackRefundNotDoneException">The refund Paystack made is not confirmed.</exception>
-    public Task<string> RefundAsync(string gatewayOrderId, long amountMinor, CancellationToken ct)
+    public async Task<string> RefundAsync(string gatewayOrderId, long amountMinor, CancellationToken ct)
     {
-        return RefundCoreAsync(gatewayOrderId, amountMinor, null, ct);
+        return (await RefundCoreAsync(gatewayOrderId, amountMinor, null, ct)).Id;
     }
 
     /// <inheritdoc/>
@@ -221,11 +271,174 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin,
     /// <exception cref="PaystackRefundNotDoneException">
     /// An earlier refund under the same refund id, or the refund just made, is not confirmed.
     /// </exception>
-    public Task<string> RefundAsync(RefundInstruction instruction, CancellationToken ct)
+    public async Task<string> RefundAsync(RefundInstruction instruction, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(instruction);
         ArgumentException.ThrowIfNullOrWhiteSpace(instruction.RefundId);
-        return RefundCoreAsync(instruction.GatewayOrderId, instruction.AmountMinor, instruction.RefundId, ct);
+        var refund = await RefundCoreAsync(
+            instruction.GatewayOrderId, instruction.AmountMinor, instruction.RefundId, ct);
+        return (refund.Id, refund.Status);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The same refund as <see cref="RefundAsync(RefundInstruction, CancellationToken)"/>, with the same retry rules.
+    /// Paystack answers a refund as <c>pending</c> or <c>processing</c> until the money has gone back, so it is
+    /// reported as <see cref="PaymentRefundState.Pending"/> and the host asks again through
+    /// <see cref="GetRefundStateAsync"/>; only <c>processed</c> is <see cref="PaymentRefundState.Completed"/>.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="instruction"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">The gateway order id or the refund id is empty.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The amount is not above zero.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A setting is missing or not usable, the answer is for another transaction, or the transaction holds no
+    /// successful payment that can be refunded.
+    /// </exception>
+    /// <exception cref="PaystackApiException">
+    /// Paystack refused the call or could not be reached, or its refund list is unreadable or incomplete.
+    /// </exception>
+    /// <exception cref="PaystackRefundNotDoneException">
+    /// An earlier refund under the same refund id, or the refund just made, is not confirmed.
+    /// </exception>
+    public async Task<PaymentRefundResult> StartRefundAsync(RefundInstruction instruction, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(instruction);
+        ArgumentException.ThrowIfNullOrWhiteSpace(instruction.RefundId);
+        var refund = await RefundCoreAsync(
+            instruction.GatewayOrderId, instruction.AmountMinor, instruction.RefundId, ct);
+        return refund.Status == PaystackRefundStatus.Processed
+            ? PaymentRefundResult.Completed(refund.Id)
+            : PaymentRefundResult.Pending(refund.Id);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Reads the refund by the id <see cref="StartRefundAsync"/> answered. <c>processed</c> is completed; <c>failed</c>
+    /// and <c>reversed</c> moved no money and are failed; every other word, <c>needs-attention</c> included, is pending,
+    /// because the money has not gone back and the outcome is not known to be final.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="instruction"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">The gateway reference is not a refund id.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A setting is missing or not usable, or the answer is for another refund or another transaction.
+    /// </exception>
+    /// <exception cref="PaystackApiException">Paystack refused the call or could not be reached.</exception>
+    public async Task<PaymentRefundResult> GetRefundStateAsync(
+        RefundInstruction instruction, string gatewayReference, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(instruction);
+        if (string.IsNullOrEmpty(gatewayReference) || !gatewayReference.All(char.IsAsciiDigit))
+        {
+            throw new ArgumentException("The gateway reference is not a Paystack refund id.", nameof(gatewayReference));
+        }
+
+        var refund = await CreateClient().FetchRefundAsync(gatewayReference, ct);
+
+        // A refund of another transaction is never reported in the name of this one.
+        if (!string.Equals(refund.Id, gatewayReference, StringComparison.Ordinal)
+            || (refund.TransactionReference is not null
+                && !string.Equals(refund.TransactionReference, instruction.GatewayOrderId, StringComparison.Ordinal)))
+        {
+            throw new InvalidOperationException("Paystack: the answer is not for the refund that was asked for.");
+        }
+
+        return refund.Status switch
+        {
+            PaystackRefundStatus.Processed => PaymentRefundResult.Completed(gatewayReference),
+            PaystackRefundStatus.Failed or PaystackRefundStatus.Reversed
+                => PaymentRefundResult.Failed(gatewayReference),
+            _ => PaymentRefundResult.Pending(gatewayReference),
+        };
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The return address carries the reference of the payment as <c>reference</c> and <c>trxref</c>. A reference that is
+    /// not the one of this payment means the payer came back for another order, so nothing is read and the payment
+    /// stays pending. The parameters are never trusted for anything else: the status is Paystack's own answer for the
+    /// payment, read by its reference.
+    /// </remarks>
+    public async Task<GatewayPaymentStatus> CompleteAsync(
+        string gatewayOrderId, IReadOnlyDictionary<string, string> returnParameters, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(gatewayOrderId);
+        ArgumentNullException.ThrowIfNull(returnParameters);
+        foreach (var name in ReturnReferenceNames)
+        {
+            if (returnParameters.TryGetValue(name, out var value)
+                && !string.Equals(value, gatewayOrderId, StringComparison.Ordinal))
+            {
+                Logger.LogWarning("The return of a Paystack payment named another transaction, so it was not read");
+                return new GatewayPaymentStatus(GatewayPaymentState.Pending, null, nameof(GatewayPaymentState.Pending));
+            }
+        }
+
+        return await GetStatusAsync(gatewayOrderId, ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task<CredentialCustomerResult> EnsureCustomerAsync(
+        CredentialCustomerContext context, CancellationToken ct)
+    {
+        return await StoredCredentials().EnsureCustomerAsync(context, ct);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Paystack keeps a reusable authorization only as the result of a payment, so a method is saved through
+    /// <see cref="PaymentInstruction.SavePaymentMethod"/> on a payment and never on its own.
+    /// </remarks>
+    /// <exception cref="NotSupportedException">Always: Paystack cannot store a card without a payment.</exception>
+    public Task<SaveMethodSession> BeginSaveMethodAsync(SaveMethodContext context, CancellationToken ct)
+    {
+        throw new NotSupportedException("Paystack stores a card only within a payment, not on its own.");
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>No session is ever opened (see <see cref="BeginSaveMethodAsync"/>), so every session id is an abandoned one.</remarks>
+    public Task<SavedMethodResult> CompleteSaveMethodAsync(string sessionId, CancellationToken ct)
+    {
+        return Task.FromResult(new SavedMethodResult(false, null));
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The charge is made in the currency the host names, which must be one the plugin charges in, and is shared the
+    /// way the <c>split_code</c> or <c>subaccount</c> setting says. Paystack does not ask the payer to act on a stored
+    /// charge, so <see cref="StoredChargeOutcome.ActionRequired"/> is never answered.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// A setting is missing or not usable, or the currency is not one the plugin charges in.
+    /// </exception>
+    public async Task<StoredChargeResult> ChargeAsync(StoredChargeInstruction instruction, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(instruction);
+        var currency = CurrencyOf(instruction.Currency);
+        return await StoredCredentials().ChargeAsync(instruction, currency, ConfiguredSplit(), ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task<StoredChargeLookup> FindChargeAsync(string customerRef, string idempotencyKey, CancellationToken ct)
+    {
+        return await StoredCredentials().FindChargeAsync(customerRef, idempotencyKey, ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<SavedMethod>> ListMethodsAsync(string customerRef, CancellationToken ct)
+    {
+        return await StoredCredentials().ListAsync(customerRef, ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task SetDefaultMethodAsync(string customerRef, string methodRef, CancellationToken ct)
+    {
+        await StoredCredentials().SetDefaultAsync(customerRef, methodRef, ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task RemoveMethodAsync(string customerRef, string methodRef, CancellationToken ct)
+    {
+        await StoredCredentials().RemoveAsync(customerRef, methodRef, ct);
     }
 
     /// <inheritdoc/>
@@ -251,7 +464,9 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin,
     /// cannot be retried safely.
     /// </param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>The Paystack refund id; the same one on a retry of a refund that happened.</returns>
+    /// <returns>
+    /// The Paystack refund id and its status; the same refund on a retry of a refund that happened.
+    /// </returns>
     /// <exception cref="ArgumentException"><paramref name="gatewayOrderId"/> is empty.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="amountMinor"/> is not above zero.</exception>
     /// <exception cref="InvalidOperationException">
@@ -263,7 +478,7 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin,
     /// <exception cref="PaystackRefundNotDoneException">
     /// An earlier refund under the same refund id, or the refund just made, is not confirmed.
     /// </exception>
-    private async Task<string> RefundCoreAsync(
+    private async Task<(string Id, PaystackRefundStatus Status)> RefundCoreAsync(
         string gatewayOrderId, long amountMinor, string? refundId, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(gatewayOrderId);
@@ -306,11 +521,11 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin,
     /// </summary>
     /// <param name="earlier">The refund found on record under the refund id.</param>
     /// <param name="gatewayOrderId">The Paystack transaction reference, for the log.</param>
-    /// <returns>The id of the earlier refund.</returns>
+    /// <returns>The id and the status of the earlier refund.</returns>
     /// <exception cref="PaystackRefundNotDoneException">
     /// The earlier refund is not in a state that moves money back, or has no id; a second refund is not made.
     /// </exception>
-    private string EarlierReference(PaystackRefund earlier, string gatewayOrderId)
+    private (string Id, PaystackRefundStatus Status) EarlierReference(PaystackRefund earlier, string gatewayOrderId)
     {
         if (string.IsNullOrEmpty(earlier.Id) || !PaystackRefundLedger.Counts(earlier))
         {
@@ -322,7 +537,7 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin,
             throw new PaystackRefundNotDoneException(earlier.Status);
         }
 
-        return earlier.Id;
+        return (earlier.Id, earlier.Status);
     }
 
     /// <summary>
@@ -411,28 +626,98 @@ public sealed class PaystackPaymentGateway : PaymentGatewayBase, IPaymentPlugin,
     }
 
     /// <summary>
-    /// Picks the email address Paystack records as the customer of a payment: the address of the payer the host passes
-    /// in the instruction, and only when the host knows none, the <c>payer_email</c> setting. The address is personal
-    /// data, so it is never logged or put in a message.
+    /// Builds the stored credentials of the plugin's current settings.
     /// </summary>
-    /// <param name="instruction">The payment being started.</param>
-    /// <returns>The email address.</returns>
-    /// <exception cref="InvalidOperationException">
-    /// The instruction carries no usable address and the setting is missing or is not a plain email address.
-    /// </exception>
-    private string PayerEmailOf(PaymentInstruction instruction)
+    /// <returns>The stored credentials, on the cached client.</returns>
+    /// <exception cref="InvalidOperationException">A setting is missing or not usable.</exception>
+    private PaystackStoredCredentials StoredCredentials()
     {
-        if (PaystackPayerEmails.IsValid(instruction.PayerEmail))
+        return new PaystackStoredCredentials(CreateClient(), _store, _time, Logger);
+    }
+
+    /// <summary>
+    /// Lists the currencies the plugin charges in: the configured one, or every supported one when the
+    /// <c>all_currencies</c> setting is on.
+    /// </summary>
+    /// <param name="strict">
+    /// <see langword="true"/> to throw when the configured currency is not usable; <see langword="false"/> to answer
+    /// the currencies that are usable, so a question about one currency never fails.
+    /// </param>
+    /// <returns>The currencies.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="strict"/> is set and the <c>currency</c> setting names a currency the plugin does not charge in.
+    /// </exception>
+    private IReadOnlyList<PaystackCurrency> AcceptedCurrencies(bool strict)
+    {
+        if (bool.TryParse(GetConfig(PaystackConfigKeys.AllCurrencies), out var all) && all)
         {
-            return instruction.PayerEmail;
+            return PaystackCurrencies.All;
         }
 
-        var email = GetConfig(PaystackConfigKeys.PayerEmail)?.Trim();
-        return PaystackPayerEmails.IsValid(email)
-            ? email
-            : throw new InvalidOperationException(
-                $"Paystack: the payment carries no payer email and the '{PaystackConfigKeys.PayerEmail}' setting "
-                + "is not an email address.");
+        if (strict)
+        {
+            return [ConfiguredCurrency()];
+        }
+
+        var raw = GetConfig(PaystackConfigKeys.Currency);
+        var configured = PaystackCurrencies.FromAlpha(string.IsNullOrWhiteSpace(raw) ? DefaultCurrency : raw.Trim());
+        return configured is null ? [] : [configured];
+    }
+
+    /// <summary>
+    /// Picks the currency of a payment or a charge: the one the host names, or the configured one when the host is
+    /// older and names none.
+    /// </summary>
+    /// <param name="currencyNumeric">The ISO 4217 numeric code from the host, or <see langword="null"/>.</param>
+    /// <returns>The currency.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The currency is not one the plugin charges in, or the <c>currency</c> setting is not usable.
+    /// </exception>
+    private PaystackCurrency CurrencyOf(string? currencyNumeric)
+    {
+        if (currencyNumeric is null)
+        {
+            return ConfiguredCurrency();
+        }
+
+        return AcceptedCurrencies(true).FirstOrDefault(c => string.Equals(c.Numeric, currencyNumeric, StringComparison.Ordinal))
+            ?? throw new InvalidOperationException("Paystack: the plugin does not charge in the currency of the payment.");
+    }
+
+    /// <summary>
+    /// Reads the <c>channels</c> setting.
+    /// </summary>
+    /// <returns>The channels to offer; empty to offer every channel enabled on the account.</returns>
+    /// <exception cref="InvalidOperationException">The setting names a channel Paystack does not offer.</exception>
+    private IReadOnlyList<PaystackChannel> ConfiguredChannels()
+    {
+        try
+        {
+            return PaystackChannels.Parse(GetConfig(PaystackConfigKeys.Channels));
+        }
+        catch (FormatException ex)
+        {
+            throw new InvalidOperationException($"Paystack: the '{PaystackConfigKeys.Channels}' setting is not usable. {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Reads the <c>split_code</c> and <c>subaccount</c> settings.
+    /// </summary>
+    /// <returns>How every payment is shared.</returns>
+    /// <exception cref="InvalidOperationException">Both are set, or one is not a code of its kind.</exception>
+    private PaystackSplit ConfiguredSplit()
+    {
+        try
+        {
+            return PaystackSplit.Read(
+                GetConfig(PaystackConfigKeys.SplitCode), GetConfig(PaystackConfigKeys.Subaccount));
+        }
+        catch (FormatException ex)
+        {
+            throw new InvalidOperationException(
+                $"Paystack: the '{PaystackConfigKeys.SplitCode}' and '{PaystackConfigKeys.Subaccount}' settings are not usable. {ex.Message}");
+        }
     }
 
     /// <summary>

@@ -17,7 +17,12 @@ public sealed class PaystackCreatePaymentTests
     /// The payment of 10,500.00 the tests start, with the amount in kobo.
     /// </summary>
     private static readonly PaymentInstruction Instruction = new(
-        "INV-1001", 1050000, "https://panel.example/invoices/1001", "Hosting plan, one month", "en");
+        "INV-1001",
+        1050000,
+        "https://panel.example/invoices/1001",
+        "Hosting plan, one month",
+        "en",
+        PayerEmail: GatewayHarness.PayerEmail);
 
     /// <summary>
     /// A payment is started with the amount in minor units unchanged, the configured currency and customer email, the
@@ -196,12 +201,11 @@ public sealed class PaystackCreatePaymentTests
     }
 
     /// <summary>
-    /// The address of the payer the host passes is the customer Paystack records, ahead of the setting, and it is
-    /// never written to the log.
+    /// The address of the payer the host passes is the customer Paystack records, and it is never written to the log.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task CreatePaymentAsync_InstructionCarriesPayerEmail_UsesItInsteadOfTheSetting()
+    public async Task CreatePaymentAsync_InstructionCarriesPayerEmail_RecordsItAndNeverLogsIt()
     {
         var harness = new GatewayHarness();
         harness.Handler.Reply(
@@ -219,8 +223,8 @@ public sealed class PaystackCreatePaymentTests
     }
 
     /// <summary>
-    /// A payer the host knows no address for, or whose address is not a plain one, is recorded under the configured
-    /// customer email.
+    /// A payer the host knows no address for, or whose address is not a plain one, is refused before Paystack is
+    /// called, so no payer is ever recorded under an address that is not theirs.
     /// </summary>
     /// <param name="payerEmail">The address on the instruction, or <see langword="null"/> for none.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
@@ -228,38 +232,15 @@ public sealed class PaystackCreatePaymentTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("Payer <payer@example.org>")]
-    public async Task CreatePaymentAsync_NoUsablePayerEmailOnInstruction_FallsBackToTheSetting(string? payerEmail)
+    public async Task CreatePaymentAsync_NoUsablePayerEmail_ThrowsBeforeAnyCall(string? payerEmail)
     {
         var harness = new GatewayHarness();
-        harness.Handler.Reply(
-            HttpMethod.Post, PaystackSamples.InitializePath, HttpStatusCode.OK, PaystackSamples.Created());
-
-        await harness.Gateway.CreatePaymentAsync(Instruction with { PayerEmail = payerEmail }, CancellationToken.None);
-
-        var sent = Assert.Single(harness.Handler.Requests);
-        using var body = JsonDocument.Parse(sent.Body);
-        Assert.Equal(GatewayHarness.PayerEmail, body.RootElement.GetProperty("email").GetString());
-    }
-
-    /// <summary>
-    /// A payment with no payer address on the instruction and a customer email setting that is missing or is not a
-    /// plain address is refused before Paystack is called.
-    /// </summary>
-    /// <param name="email">The setting value, or <see langword="null"/> for none.</param>
-    /// <returns>A task that completes when the assertions have run.</returns>
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("billing")]
-    [InlineData("Billing <billing@example.com>")]
-    public async Task CreatePaymentAsync_NoPayerEmailAnywhere_ThrowsBeforeAnyCall(string? email)
-    {
-        var harness = new GatewayHarness(new Dictionary<string, string?> { [PaystackConfigKeys.PayerEmail] = email });
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
+            () => harness.Gateway.CreatePaymentAsync(Instruction with { PayerEmail = payerEmail }, CancellationToken.None));
 
-        Assert.Contains(PaystackConfigKeys.PayerEmail, ex.Message, StringComparison.Ordinal);
+        Assert.Contains("payer email", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("payer@example.org", ex.Message, StringComparison.Ordinal);
         Assert.Empty(harness.Handler.Requests);
     }
 

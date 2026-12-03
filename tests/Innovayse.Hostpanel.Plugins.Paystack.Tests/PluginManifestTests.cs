@@ -4,6 +4,7 @@ using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Manifest;
 using Hostpanel.Sdk.Plugins.Payment;
+using Hostpanel.Sdk.Plugins.StoredCredentials;
 using Innovayse.Hostpanel.Plugins.Paystack.Application;
 using Innovayse.Hostpanel.Plugins.Paystack.Domain;
 using Innovayse.Hostpanel.Plugins.Paystack.Domain.Enums;
@@ -61,16 +62,21 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The plugin declares the endpoints capability and the one webhook callback, the gateway implements the endpoint
-    /// interface, and no panel route and no external origin is declared: the payer is sent away to the checkout and no
-    /// page is framed.
+    /// The plugin declares the capabilities of the interfaces its gateway implements (the webhook endpoint, the return
+    /// of the payer and stored credentials) and the one webhook callback, and no panel route and no external origin:
+    /// the payer is sent away to the checkout and no page is framed.
     /// </summary>
     [Fact]
-    public void Manifest_Loaded_DeclaresOnlyTheWebhookCallback()
+    public void Manifest_Loaded_DeclaresTheCapabilitiesOfTheInterfacesItImplements()
     {
         var manifest = PluginFiles.LoadManifest();
 
-        Assert.Equal(new[] { PluginCapabilities.Endpoints }, manifest.Capabilities.ToArray());
+        Assert.Equal(
+            new[] { PluginCapabilities.Endpoints, PluginCapabilities.PaymentReturn, PluginCapabilities.StoredCredentials },
+            manifest.Capabilities.OrderBy(c => c, StringComparer.Ordinal).ToArray());
+        Assert.True(typeof(IPaymentReturnPlugin).IsAssignableFrom(typeof(PaystackPaymentGateway)));
+        Assert.True(typeof(IStoredCredentialPlugin).IsAssignableFrom(typeof(PaystackPaymentGateway)));
+        Assert.True(typeof(IPaymentRefundStatePlugin).IsAssignableFrom(typeof(PaystackPaymentGateway)));
         var route = Assert.Single(manifest.Api.Callbacks);
         Assert.Equal(PluginRouteMethod.Post, route.Method);
         Assert.Equal(PaystackWebhookEndpoint.Route, route.Path);
@@ -82,14 +88,15 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The webhook asks the host to read an order, which needs the host that offers the payment host API.
+    /// The plugin relies on what Hostpanel.Sdk 3.19.0 adds (the refund state and the currency of an instruction), which
+    /// the first host release that has it is 0.12.0.
     /// </summary>
     [Fact]
-    public void Manifest_Loaded_RequiresAHostThatOffersTheOrderRead()
+    public void Manifest_Loaded_RequiresAHostThatHasTheSdk319Contract()
     {
         var minimum = Version.Parse(PluginFiles.LoadManifest().MinHostVersion!);
 
-        Assert.True(minimum >= new Version(0, 8, 0));
+        Assert.True(minimum >= new Version(0, 12, 0));
     }
 
     /// <summary>
@@ -140,7 +147,7 @@ public sealed class PluginManifestTests
 
     /// <summary>
     /// The settings are typed: the key is a secret, the mode and the currency are selects, and every setting is
-    /// required except the customer email, which is only the fallback for a payer the host knows no address for.
+    /// required except the optional ones: every currency, the channels, the split code and the subaccount.
     /// </summary>
     [Fact]
     public void Manifest_Settings_AreTypedAndRequired()
@@ -151,11 +158,19 @@ public sealed class PluginManifestTests
         Assert.Equal(PluginSettingType.Select, settings[PaystackConfigKeys.Mode].Type);
         Assert.Equal("test", settings[PaystackConfigKeys.Mode].Default);
         Assert.Equal(PluginSettingType.Select, settings[PaystackConfigKeys.Currency].Type);
-        Assert.Equal(PluginSettingType.Text, settings[PaystackConfigKeys.PayerEmail].Type);
-        Assert.False(settings[PaystackConfigKeys.PayerEmail].Required);
-        Assert.All(
-            settings.Values.Where(s => s.Key != PaystackConfigKeys.PayerEmail),
-            s => Assert.True(s.Required, s.Key + " must be required."));
+        Assert.Equal(PluginSettingType.Boolean, settings[PaystackConfigKeys.AllCurrencies].Type);
+        Assert.Equal(PluginSettingType.Text, settings[PaystackConfigKeys.Channels].Type);
+        Assert.Equal(PluginSettingType.Text, settings[PaystackConfigKeys.SplitCode].Type);
+        Assert.Equal(PluginSettingType.Text, settings[PaystackConfigKeys.Subaccount].Type);
+        var optional = new[]
+        {
+            PaystackConfigKeys.AllCurrencies,
+            PaystackConfigKeys.Channels,
+            PaystackConfigKeys.SplitCode,
+            PaystackConfigKeys.Subaccount,
+        };
+        Assert.All(settings.Values.Where(s => !optional.Contains(s.Key)), s => Assert.True(s.Required, s.Key + " must be required."));
+        Assert.All(settings.Values.Where(s => optional.Contains(s.Key)), s => Assert.False(s.Required, s.Key + " is optional."));
     }
 
     /// <summary>
@@ -173,7 +188,10 @@ public sealed class PluginManifestTests
             PaystackConfigKeys.ApiKey,
             PaystackConfigKeys.Mode,
             PaystackConfigKeys.Currency,
-            PaystackConfigKeys.PayerEmail,
+            PaystackConfigKeys.AllCurrencies,
+            PaystackConfigKeys.Channels,
+            PaystackConfigKeys.SplitCode,
+            PaystackConfigKeys.Subaccount,
         }.OrderBy(k => k, StringComparer.Ordinal).ToArray();
 
         Assert.Equal(read, declared);

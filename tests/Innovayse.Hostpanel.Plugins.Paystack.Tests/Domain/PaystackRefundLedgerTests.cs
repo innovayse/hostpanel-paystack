@@ -142,4 +142,18 @@ public sealed class PaystackRefundLedgerTests
     {
         Assert.Null(PaystackRefundLedger.FindEarlier([], "refund-1"));
     }
+
+    /// <summary>
+    /// A reversed refund moved no money, so it does not count as standing and a retry skips it.
+    /// </summary>
+    [Fact]
+    public void FindEarlier_ReversedRefund_IsSkipped()
+    {
+        var note = PaystackRefundLedger.NoteFor("refund-1");
+        var refunds = new[] { new PaystackRefund("1", PaystackRefundStatus.Reversed, note) };
+
+        Assert.False(PaystackRefundLedger.Counts(refunds[0]));
+        Assert.True(PaystackRefundLedger.DidNotStand(refunds[0]));
+        Assert.Null(PaystackRefundLedger.FindEarlier(refunds, "refund-1"));
+    }
 }
