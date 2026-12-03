@@ -46,7 +46,7 @@ internal static class PaystackStatusWords
     public const string QueuedWord = "queued";
 
     /// <summary>
-    /// The word for a transaction that was reversed.
+    /// The word for a transaction or a refund that was reversed.
     /// </summary>
     public const string ReversedWord = "reversed";
 
@@ -94,6 +94,7 @@ internal static class PaystackStatusWords
             ProcessingWord => PaystackRefundStatus.Processing,
             ProcessedWord => PaystackRefundStatus.Processed,
             FailedWord => PaystackRefundStatus.Failed,
+            ReversedWord => PaystackRefundStatus.Reversed,
             NeedsAttentionWord => PaystackRefundStatus.NeedsAttention,
             _ => PaystackRefundStatus.Unknown,
         };

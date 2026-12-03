@@ -1,4 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace Innovayse.Hostpanel.Plugins.Paystack.Domain;
 
@@ -14,6 +16,21 @@ internal static class PaystackReferences
     /// The longest order number accepted; a conservative limit, because Paystack documents none.
     /// </summary>
     public const int MaxLength = 64;
+
+    /// <summary>
+    /// The start of the reference of a charge of a stored method.
+    /// </summary>
+    private const string StoredChargePrefix = "hp-sc-";
+
+    /// <summary>
+    /// The longest idempotency key the host creates, in characters.
+    /// </summary>
+    public const int MaxIdempotencyKeyLength = 64;
+
+    /// <summary>
+    /// How many hexadecimal digits of the digest of the key the reference keeps: 160 bits, far beyond any collision.
+    /// </summary>
+    private const int StoredChargeDigestLength = 40;
 
     /// <summary>
     /// Checks an order number against what Paystack allows in a reference and returns it as the reference.
@@ -37,6 +54,28 @@ internal static class PaystackReferences
         }
 
         return orderNumber;
+    }
+
+    /// <summary>
+    /// Builds the reference of a charge of a stored method from the idempotency key of the host. The key is created
+    /// once per attempt, so the same attempt always meets the same transaction and a new attempt never does. The key is
+    /// opaque and may hold characters a Paystack reference may not, so the reference is a fixed length prefix of the
+    /// SHA-256 of the key in lower case hexadecimal, behind a prefix that keeps it apart from the reference of a payment.
+    /// </summary>
+    /// <param name="idempotencyKey">The host key: opaque ASCII, at most <see cref="MaxIdempotencyKeyLength"/> characters.</param>
+    /// <returns>The reference, which is also a valid payment reference of this plugin.</returns>
+    /// <exception cref="ArgumentException">The key is empty or longer than the host allows.</exception>
+    public static string ForStoredCharge(string idempotencyKey)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(idempotencyKey);
+        if (idempotencyKey.Length > MaxIdempotencyKeyLength)
+        {
+            throw new ArgumentException(
+                $"The idempotency key must be at most {MaxIdempotencyKeyLength} characters.", nameof(idempotencyKey));
+        }
+
+        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(idempotencyKey))).ToLowerInvariant();
+        return StoredChargePrefix + digest[..StoredChargeDigestLength];
     }
 
     /// <summary>

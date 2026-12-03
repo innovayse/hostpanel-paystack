@@ -2,22 +2,35 @@
   "manifestVersion": 2,
   "id": "paystack",
   "name": "Paystack",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "author": "Innovayse",
-  "description": "Payments through Paystack's hosted checkout, with refunds.",
+  "description": "Payments through Paystack's hosted checkout, with saved cards for renewals and refunds.",
   "type": "Payment",
   "category": "Payment Gateways",
   "color": "#011B33",
-  "tags": ["payments", "checkout", "refunds", "paystack"],
+  "tags": [
+    "payments",
+    "checkout",
+    "refunds",
+    "saved-cards",
+    "paystack"
+  ],
   "icon": "assets/icon.png",
   "entryPoint": "Innovayse.Hostpanel.Plugins.Paystack.Application.PaystackPaymentGateway",
   "sdkVersion": "1.0",
   "license": "Proprietary",
-  "minHostVersion": "0.8.0",
-  "capabilities": ["endpoints"],
+  "minHostVersion": "0.12.0",
+  "capabilities": [
+    "endpoints",
+    "paymentReturn",
+    "storedCredentials"
+  ],
   "api": {
     "callbacks": [
-      { "method": "post", "path": "/webhook" }
+      {
+        "method": "post",
+        "path": "/webhook"
+      }
     ]
   },
   "permissions": [],
@@ -41,8 +54,14 @@
       "default": "test",
       "description": "setting.mode.help",
       "options": [
-        { "value": "test", "label": "setting.mode.option.test" },
-        { "value": "live", "label": "setting.mode.option.live" }
+        {
+          "value": "test",
+          "label": "setting.mode.option.test"
+        },
+        {
+          "value": "live",
+          "label": "setting.mode.option.live"
+        }
       ]
     },
     {
@@ -53,19 +72,56 @@
       "default": "NGN",
       "description": "setting.currency.help",
       "options": [
-        { "value": "GHS", "label": "GHS" },
-        { "value": "KES", "label": "KES" },
-        { "value": "NGN", "label": "NGN" },
-        { "value": "USD", "label": "USD" },
-        { "value": "ZAR", "label": "ZAR" }
+        {
+          "value": "GHS",
+          "label": "GHS"
+        },
+        {
+          "value": "KES",
+          "label": "KES"
+        },
+        {
+          "value": "NGN",
+          "label": "NGN"
+        },
+        {
+          "value": "USD",
+          "label": "USD"
+        },
+        {
+          "value": "ZAR",
+          "label": "ZAR"
+        }
       ]
     },
     {
-      "key": "payer_email",
-      "label": "setting.payerEmail",
+      "key": "all_currencies",
+      "label": "setting.allCurrencies",
+      "type": "boolean",
+      "required": false,
+      "default": "false",
+      "description": "setting.allCurrencies.help"
+    },
+    {
+      "key": "channels",
+      "label": "setting.channels",
       "type": "text",
       "required": false,
-      "description": "setting.payerEmail.help"
+      "description": "setting.channels.help"
+    },
+    {
+      "key": "split_code",
+      "label": "setting.splitCode",
+      "type": "text",
+      "required": false,
+      "description": "setting.splitCode.help"
+    },
+    {
+      "key": "subaccount",
+      "label": "setting.subaccount",
+      "type": "text",
+      "required": false,
+      "description": "setting.subaccount.help"
     }
   ],
   "locales": {
@@ -77,9 +133,15 @@
       "setting.mode.option.test": "Test (no real money)",
       "setting.mode.option.live": "Live (real money)",
       "setting.currency": "Currency",
-      "setting.currency.help": "The one currency this plugin charges in. It must be enabled on your Paystack account. Invoices in any other currency are not offered Paystack.",
-      "setting.payerEmail": "Customer email",
-      "setting.payerEmail.help": "Paystack requires an email address for every payment. The panel passes the payer's own address, so this one is used only for a payment whose payer has no address on file, and Paystack sends its receipts to the address recorded."
+      "setting.currency.help": "The currency this plugin charges in. It must be enabled on your Paystack account. Invoices in any other currency are not offered Paystack unless every currency is accepted below.",
+      "setting.allCurrencies": "Accept every supported currency",
+      "setting.allCurrencies.help": "Off: only invoices in the currency above are offered Paystack. On: invoices in GHS, KES, NGN, USD and ZAR are all offered Paystack, so each of these currencies must be enabled on your Paystack account.",
+      "setting.channels": "Payment channels",
+      "setting.channels.help": "Optional. The channels the checkout offers, separated by commas: card, bank, apple_pay, ussd, qr, mobile_money, bank_transfer, eft, capitec_pay, payattitude. Only the channels that work in the currency of the payment are sent (mobile_money in GHS and KES; bank, ussd, qr and bank_transfer in NGN; eft, capitec_pay and payattitude in ZAR). Leave empty to offer every channel enabled on your account.",
+      "setting.splitCode": "Transaction split code",
+      "setting.splitCode.help": "Optional. A Paystack split code such as SPL_xxxxxxxxxx that shares every payment between subaccounts. Use either this or a subaccount, not both.",
+      "setting.subaccount": "Subaccount code",
+      "setting.subaccount.help": "Optional. A Paystack subaccount code such as ACCT_xxxxxxxxxx that every payment is shared with. Use either this or a split code, not both."
     },
     "ru": {
       "setting.apiKey": "Секретный ключ",
@@ -89,9 +151,15 @@
       "setting.mode.option.test": "Тест (без реальных денег)",
       "setting.mode.option.live": "Боевой (реальные деньги)",
       "setting.currency": "Валюта",
-      "setting.currency.help": "Единственная валюта, в которой плагин принимает платежи. Она должна быть включена в вашем аккаунте Paystack. Счета в другой валюте не получают Paystack.",
-      "setting.payerEmail": "Email клиента",
-      "setting.payerEmail.help": "Paystack требует email для каждого платежа. Панель передаёт адрес самого плательщика, поэтому этот адрес используется только для платежа, у плательщика которого нет адреса, и Paystack отправляет квитанции на записанный адрес."
+      "setting.currency.help": "Валюта, в которой плагин принимает платежи. Она должна быть включена в вашем аккаунте Paystack. Счета в другой валюте не получают Paystack, если ниже не включён приём всех валют.",
+      "setting.allCurrencies": "Принимать все поддерживаемые валюты",
+      "setting.allCurrencies.help": "Выключено: Paystack получают только счета в валюте выше. Включено: Paystack получают счета в GHS, KES, NGN, USD и ZAR, поэтому каждая из этих валют должна быть включена в вашем аккаунте Paystack.",
+      "setting.channels": "Способы оплаты",
+      "setting.channels.help": "Необязательно. Каналы, которые показывает оплата, через запятую: card, bank, apple_pay, ussd, qr, mobile_money, bank_transfer, eft, capitec_pay, payattitude. Отправляются только каналы, работающие в валюте платежа (mobile_money в GHS и KES; bank, ussd, qr и bank_transfer в NGN; eft, capitec_pay и payattitude в ZAR). Оставьте пустым, чтобы показывать все каналы, включённые в аккаунте.",
+      "setting.splitCode": "Код разделения платежей",
+      "setting.splitCode.help": "Необязательно. Код разделения Paystack вида SPL_xxxxxxxxxx, по которому каждый платёж делится между субаккаунтами. Укажите либо его, либо субаккаунт, но не оба.",
+      "setting.subaccount": "Код субаккаунта",
+      "setting.subaccount.help": "Необязательно. Код субаккаунта Paystack вида ACCT_xxxxxxxxxx, с которым делится каждый платёж. Укажите либо его, либо код разделения, но не оба."
     },
     "hy": {
       "setting.apiKey": "Գաղտնի բանալի",
@@ -101,9 +169,15 @@
       "setting.mode.option.test": "Փորձնական (առանց իրական գումարի)",
       "setting.mode.option.live": "Իրական (իրական գումարով)",
       "setting.currency": "Արժույթ",
-      "setting.currency.help": "Միակ արժույթը, որով plugin-ը վճարում է ընդունում։ Այն պետք է միացված լինի ձեր Paystack հաշվում։ Այլ արժույթով հաշիվներին Paystack չի առաջարկվում։",
-      "setting.payerEmail": "Հաճախորդի email",
-      "setting.payerEmail.help": "Paystack-ը ամեն վճարման համար պահանջում է email։ Վահանակը փոխանցում է հենց վճարողի հասցեն, ուստի այս հասցեն օգտագործվում է միայն այն վճարման համար, որի վճարողը հասցե չունի, և Paystack-ը անդորրագրերը ուղարկում է գրանցված հասցեին։"
+      "setting.currency.help": "Արժույթը, որով plugin-ը վճարում է ընդունում։ Այն պետք է միացված լինի ձեր Paystack հաշվում։ Այլ արժույթով հաշիվներին Paystack չի առաջարկվում, եթե ներքևում բոլոր արժույթները չեն ընդունվում։",
+      "setting.allCurrencies": "Ընդունել բոլոր աջակցվող արժույթները",
+      "setting.allCurrencies.help": "Անջատված. Paystack առաջարկվում է միայն վերևի արժույթով հաշիվներին։ Միացված. Paystack առաջարկվում է GHS, KES, NGN, USD և ZAR հաշիվներին, ուստի այս արժույթներից յուրաքանչյուրը պետք է միացված լինի ձեր Paystack հաշվում։",
+      "setting.channels": "Վճարման ուղիներ",
+      "setting.channels.help": "Ըստ ցանկության։ Վճարման էջում առաջարկվող ուղիները՝ ստորակետերով. card, bank, apple_pay, ussd, qr, mobile_money, bank_transfer, eft, capitec_pay, payattitude։ Ուղարկվում են միայն վճարման արժույթում աշխատողները (mobile_money՝ GHS և KES, bank, ussd, qr և bank_transfer՝ NGN, eft, capitec_pay և payattitude՝ ZAR)։ Թողեք դատարկ՝ հաշվում միացված բոլոր ուղիները առաջարկելու համար։",
+      "setting.splitCode": "Վճարումների բաժանման կոդ",
+      "setting.splitCode.help": "Ըստ ցանկության։ Paystack-ի SPL_xxxxxxxxxx տեսքի բաժանման կոդ, որով յուրաքանչյուր վճարում բաժանվում է ենթահաշիվների միջև։ Նշեք կամ այս կոդը, կամ ենթահաշիվ, բայց ոչ երկուսը։",
+      "setting.subaccount": "Ենթահաշվի կոդ",
+      "setting.subaccount.help": "Ըստ ցանկության։ Paystack-ի ACCT_xxxxxxxxxx տեսքի ենթահաշվի կոդ, որի հետ բաժանվում է յուրաքանչյուր վճարում։ Նշեք կամ այս կոդը, կամ բաժանման կոդ, բայց ոչ երկուսը։"
     }
   }
 }

@@ -12,8 +12,8 @@ namespace Innovayse.Hostpanel.Plugins.Paystack.Application;
 
 /// <summary>
 /// Receives the Paystack webhook the host forwards to the plugin's callback route. A delivery is a hint and never
-/// proof: the endpoint never marks a payment paid. For a signed <c>charge.success</c> it asks the host to read the
-/// order, and the host then calls <see cref="PaystackPaymentGateway.GetStatusAsync"/>, which reads Paystack's own
+/// proof: the endpoint never marks a payment paid. For a signed <c>charge.success</c>, or a signed refund event, it
+/// asks the host to read the order, and the host then calls <see cref="PaystackPaymentGateway.GetStatusAsync"/>, which reads Paystack's own
 /// state.
 /// </summary>
 /// <remarks>
@@ -121,9 +121,9 @@ internal sealed class PaystackWebhookEndpoint
             return Text(HttpStatusCode.BadRequest, Refused);
         }
 
-        // Anything but a successful charge of a transaction this plugin could have made is none of its business, and
+        // Anything but a charge or a refund of a transaction this plugin could have made is none of its business, and
         // is acknowledged so Paystack does not deliver it again.
-        if (delivery.Kind == PaystackWebhookEventKind.ChargeSuccess
+        if (delivery.Kind is PaystackWebhookEventKind.ChargeSuccess or PaystackWebhookEventKind.RefundChanged
             && PaystackReferences.IsValid(delivery.Reference)
             && call.Host is IPluginHostPaymentApi host)
         {

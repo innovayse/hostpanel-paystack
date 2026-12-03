@@ -11,10 +11,16 @@ namespace Innovayse.Hostpanel.Plugins.Paystack.Infrastructure.Dtos;
 /// <param name="Reference">The transaction reference, which is the host order number.</param>
 /// <param name="CallbackUrl">The address the payer returns to after the checkout.</param>
 /// <param name="Metadata">The order details the dashboard shows beside the payment.</param>
+/// <param name="Channels">The channels to offer, or <see langword="null"/> to offer every enabled one.</param>
+/// <param name="SplitCode">The transaction split, or <see langword="null"/> for none.</param>
+/// <param name="Subaccount">The subaccount, or <see langword="null"/> for none.</param>
 internal sealed record PaystackInitializeBodyWire(
     [property: JsonPropertyName("email")] string Email,
     [property: JsonPropertyName("amount")] long Amount,
     [property: JsonPropertyName("currency")] string Currency,
     [property: JsonPropertyName("reference")] string Reference,
     [property: JsonPropertyName("callback_url")] string CallbackUrl,
-    [property: JsonPropertyName("metadata")] PaystackMetadataWire Metadata);
+    [property: JsonPropertyName("metadata")] PaystackMetadataWire Metadata,
+    [property: JsonPropertyName("channels"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Channels,
+    [property: JsonPropertyName("split_code"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SplitCode,
+    [property: JsonPropertyName("subaccount"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Subaccount);

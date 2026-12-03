@@ -16,7 +16,7 @@ using Microsoft.Extensions.Logging;
 namespace Innovayse.Hostpanel.Plugins.Paystack.Infrastructure;
 
 /// <summary>
-/// Low-level HTTP client for the Paystack APIs this plugin uses: transactions and refunds. It turns every failure into
+/// Low-level HTTP client for the Paystack APIs this plugin uses: transactions, customers and refunds. It turns every failure into
 /// a <see cref="PaystackApiException"/> and never logs or reports the secret key or a response body. Through
 /// <see cref="PluginHttp"/> it reads at most <see cref="MaxResponseBytes"/> of an answer, gives a call
 /// <see cref="RequestTimeout"/> on its clock, and refuses an answer that is a redirect or comes from another address
@@ -121,9 +121,10 @@ internal sealed class PaystackApiClient : IPaystackApi
         string reference,
         PaystackCurrency currency,
         string payerEmail,
+        PaystackCheckoutOptions options,
         CancellationToken ct)
     {
-        var body = PaystackRequests.Initialize(instruction, reference, currency, payerEmail);
+        var body = PaystackRequests.Initialize(instruction, reference, currency, payerEmail, options);
         var text = await SendAsync(
             HttpMethod.Post, PaystackEndpoints.Initialize, PaystackOperations.Initialize, body, ct);
         return Read<PaystackInitializeWire>(text, PaystackOperations.Initialize).ToDomain();
@@ -136,6 +137,102 @@ internal sealed class PaystackApiClient : IPaystackApi
         var text = await SendAsync(
             HttpMethod.Get, PaystackEndpoints.Verify(reference), PaystackOperations.Verify, null, ct);
         return Read<PaystackTransactionWire>(text, PaystackOperations.Verify).ToDomain();
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="PaystackApiException">Paystack refused the call or could not be reached.</exception>
+    public async Task<PaystackRefund> FetchRefundAsync(string refundId, CancellationToken ct)
+    {
+        var text = await SendAsync(
+            HttpMethod.Get, PaystackEndpoints.Refund(refundId), PaystackOperations.FetchRefund, null, ct);
+        return Read<PaystackRefundWire>(text, PaystackOperations.FetchRefund).ToDomain();
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="PaystackApiException">Paystack refused the call or could not be reached.</exception>
+    public async Task<PaystackCustomer?> FindCustomerAsync(string codeOrEmail, CancellationToken ct)
+    {
+        try
+        {
+            var text = await SendAsync(
+                HttpMethod.Get, PaystackEndpoints.Customer(codeOrEmail), PaystackOperations.FetchCustomer, null, ct);
+            return Read<PaystackCustomerWire>(text, PaystackOperations.FetchCustomer).ToDomain();
+        }
+        catch (PaystackApiException ex) when (ex.Kind == PaystackFailureKind.NotFound)
+        {
+            return null;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="PaystackApiException">Paystack refused the call or could not be reached.</exception>
+    public async Task<PaystackTransaction?> FindTransactionAsync(string reference, CancellationToken ct)
+    {
+        try
+        {
+            return await VerifyAsync(reference, ct);
+        }
+        catch (PaystackApiException ex) when (ex.Kind == PaystackFailureKind.NotFound)
+        {
+            return null;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="PaystackApiException">Paystack refused the call or could not be reached.</exception>
+    public async Task<PaystackCustomer> CreateCustomerAsync(string email, string? name, CancellationToken ct)
+    {
+        var text = await SendAsync(
+            HttpMethod.Post,
+            PaystackEndpoints.Customers,
+            PaystackOperations.CreateCustomer,
+            PaystackRequests.Customer(email, name),
+            ct);
+        return Read<PaystackCustomerWire>(text, PaystackOperations.CreateCustomer).ToDomain();
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="PaystackApiException">Paystack refused the call or could not be reached.</exception>
+    public async Task<PaystackTransaction?> ChargeAuthorizationAsync(
+        string email,
+        long amountMinor,
+        string authorizationCode,
+        string reference,
+        PaystackCurrency currency,
+        PaystackSplit split,
+        CancellationToken ct)
+    {
+        var body = PaystackRequests.Charge(email, amountMinor, authorizationCode, reference, currency, split);
+        try
+        {
+            var text = await SendAsync(
+                HttpMethod.Post,
+                PaystackEndpoints.ChargeAuthorization,
+                PaystackOperations.ChargeAuthorization,
+                body,
+                ct);
+            return Read<PaystackTransactionWire>(text, PaystackOperations.ChargeAuthorization).ToDomain();
+        }
+        catch (PaystackApiException ex) when (ex.HttpStatus == HttpStatusCode.BadRequest)
+        {
+            // Paystack refused the request itself, which is final; any other failure leaves the outcome unknown.
+            return null;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="PaystackApiException">Paystack refused the call or could not be reached.</exception>
+    public async Task DeactivateAuthorizationAsync(string authorizationCode, CancellationToken ct)
+    {
+        var text = await SendAsync(
+            HttpMethod.Post,
+            PaystackEndpoints.DeactivateAuthorization,
+            PaystackOperations.DeactivateAuthorization,
+            PaystackRequests.Deactivate(authorizationCode),
+            ct);
+
+        // The answer carries nothing this plugin needs, but it must say the call worked.
+        ReadEnvelope<System.Text.Json.JsonElement?>(text, PaystackOperations.DeactivateAuthorization);
     }
 
     /// <inheritdoc/>

@@ -26,12 +26,18 @@ internal sealed class PaystackApiException : Exception
         : base(BuildMessage(operation, kind, status, errorCode))
     {
         Kind = kind;
+        HttpStatus = status;
     }
 
     /// <summary>
     /// Gets why the call failed; the gateway decides by it and never by the text of the message.
     /// </summary>
     public PaystackFailureKind Kind { get; }
+
+    /// <summary>
+    /// Gets the HTTP status of the failure answer, or <see langword="null"/> when there was none.
+    /// </summary>
+    public HttpStatusCode? HttpStatus { get; }
 
     /// <summary>
     /// Builds the message from the parts that are safe to show.

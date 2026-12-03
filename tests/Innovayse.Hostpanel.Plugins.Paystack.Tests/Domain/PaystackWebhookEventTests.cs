@@ -37,7 +37,7 @@ public sealed class PaystackWebhookEventTests
     /// </summary>
     /// <param name="name">The event name.</param>
     [Theory]
-    [InlineData("refund.processed")]
+    [InlineData("charge.dispute.create")]
     [InlineData("CHARGE.SUCCESS")]
     [InlineData("charge.success ")]
     [InlineData("")]
@@ -77,5 +77,24 @@ public sealed class PaystackWebhookEventTests
     public void Read_NotAnObject_IsNotAnEvent(string body)
     {
         Assert.Null(Read(body));
+    }
+
+    /// <summary>
+    /// A refund event names the transaction it belongs to by the transaction reference, not by a reference of its own.
+    /// </summary>
+    /// <param name="name">The refund event.</param>
+    [Theory]
+    [InlineData("refund.pending")]
+    [InlineData("refund.processed")]
+    [InlineData("refund.failed")]
+    public void Read_RefundEvent_NamesTheKindAndTheTransactionReference(string name)
+    {
+        var body = "{\"event\":\"" + name + "\",\"data\":{\"reference\":\"ignored\",\"transaction_reference\":\""
+            + PaystackSamples.Reference + "\"}}";
+
+        var delivery = Read(body);
+
+        Assert.Equal(
+            new PaystackWebhookEvent(PaystackWebhookEventKind.RefundChanged, PaystackSamples.Reference), delivery);
     }
 }

@@ -25,4 +25,29 @@ internal static class PaystackOperations
     /// Creating a refund.
     /// </summary>
     public const string CreateRefund = "create refund";
+
+    /// <summary>
+    /// Reading one refund by its id.
+    /// </summary>
+    public const string FetchRefund = "fetch refund";
+
+    /// <summary>
+    /// Reading a customer by its code or email address.
+    /// </summary>
+    public const string FetchCustomer = "fetch customer";
+
+    /// <summary>
+    /// Creating a customer.
+    /// </summary>
+    public const string CreateCustomer = "create customer";
+
+    /// <summary>
+    /// Charging an authorization the payer made earlier.
+    /// </summary>
+    public const string ChargeAuthorization = "charge authorization";
+
+    /// <summary>
+    /// Deactivating an authorization.
+    /// </summary>
+    public const string DeactivateAuthorization = "deactivate authorization";
 }
