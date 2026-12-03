@@ -2,7 +2,6 @@ using System.Net;
 using System.Text.Json;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.Paystack.Domain.Enums;
-using Innovayse.Hostpanel.Plugins.Paystack.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.Paystack.Infrastructure.Exceptions;
 using Innovayse.Hostpanel.Plugins.Paystack.Tests.Support;
 
